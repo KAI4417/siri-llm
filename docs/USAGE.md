@@ -95,8 +95,8 @@ security dump-trust-settings -d
 | `SystemPrompt` | 系统提示词，留空用内置的 |
 | `ComposePrompt` | 创作（写作工具里的「撰写」）的提示词，留空用内置的 |
 | `VisionPrompt` | 视觉智能（相机识图）的提示词，留空用内置的 |
-| `ComposeProvider`、`ComposeModel` | 写作工具单独用的服务商和模型，留空就和 Siri 对话一样，见[按功能选模型](#按功能选模型) |
-| `VisionProvider`、`VisionModel` | 视觉智能单独用的服务商和模型，留空就和 Siri 对话一样 |
+| `ComposeProvider`、`ComposeModel`、`ComposeThinkingLevel` | 写作工具单独用的服务商、模型和思考强度，留空就和 Siri 对话一样，见[按功能选模型](#按功能选模型) |
+| `VisionProvider`、`VisionModel`、`VisionThinkingLevel` | 视觉智能单独用的服务商、模型和思考强度，留空就和 Siri 对话一样 |
 | `Currency` | 「本月花费」用哪种货币显示，默认 `CNY`。可选 CNY、USD、GBP、EUR、HKD、TWD、JPY、SGD、AUD、CAD、KRW，见[本月花费](#本月花费) |
 | `MaxTokens` | 回答最多多少 token，留空由服务商决定（Claude 默认 16000：它默认会先思考，思考也占这份额度，太小会把回答挤没） |
 | `Timeout` | 最多等多少秒，范围 10 到 110，默认 60。连接被对方断开（EOF、连接被重置之类）时，剩下的时间不少于 10 秒就重发一次；上游回 503（模型太忙）时，同样条件下隔 1 秒再发一次。超时和其他错误不重发 |
@@ -248,10 +248,11 @@ Siri 的设置页会显示千问账号（原来是手机号）。模块把这个
 
 Siri 对话、写作工具、视觉智能默认都用同一家服务商、同一个模型。写作工具和视觉智能可以单独换，而且可以换成**另一家**：比如 Siri 用 DeepSeek，写作工具用 Gemini，视觉智能用 Claude。
 
-- 设置面板「模型」页的「按功能选模型」里，每个功能一个服务商下拉框（第一项「跟 Siri 对话同一家」）和一个模型框；对应的模块参数是 `ComposeProvider` / `ComposeModel`、`VisionProvider` / `VisionModel`。
+- 设置面板「模型」页的「按功能选模型」里，每个功能一个服务商下拉框（第一项「跟 Siri 对话同一家」）、一个模型框和一个思考强度；对应的模块参数是 `ComposeProvider` / `ComposeModel` / `ComposeThinkingLevel`、`VisionProvider` / `VisionModel` / `VisionThinkingLevel`。
+- 也可以三个功能都用同一个模型，只把思考强度设得不一样：比如 Siri 对话 `low`（快），写作工具 `medium`（质量更好）。服务商和模型留空，只选思考强度就行。
 - 服务商留空、只填模型：同一家换个模型（比如写作用更便宜的 `flash-lite`）。服务商选了、模型留空：用那一家在「对话模型」里填的模型。
 - 密钥用的是那一家自己的密钥。还没填过的，卡片里会直接出现那一家的密钥框。
-- 单独选的模型，思考强度用自动策略（对话那边选的档位不一定适用）。
+- 思考强度选「自动」时：模型和对话一样，就沿用对话的思考强度；换了服务商或模型，就按内置的自动策略（对话那边选的档位不一定适用）。
 - 每个功能有自己的「测试」按钮，用的是还没保存的设置。
 
 ## 提示词占位符

@@ -137,6 +137,8 @@ const RULES = {
 	},
 	ThinkingLevel: thinkingLevel("对话思考强度"),
 	ImageThinkingLevel: thinkingLevel("绘图思考强度"),
+	ComposeThinkingLevel: thinkingLevel("写作工具思考强度"),
+	VisionThinkingLevel: thinkingLevel("视觉智能思考强度"),
 	SystemPrompt: raw => {
 		const value = raw
 			.replace(/\r\n?/g, "\n")

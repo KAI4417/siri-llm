@@ -37,8 +37,10 @@ export const ARGUMENTS = [
 	{ name: "RelayFormat", value: "openai", options: ["openai", "responses", "anthropic"], desc: ["[中转] 接口格式", "    ├ openai: OpenAI Chat 格式（/chat/completions）", "    ├ responses: OpenAI Responses 格式（/responses，支持 GPT 联网）", "    └ anthropic: Claude 格式（/messages，支持 Claude/Gemini 联网）", "不确定就保持 openai。"] },
 	{ name: "ComposeProvider", value: "", desc: ["[写作工具] 单独用哪一家", "留空和 Siri 对话用同一家。", "可以填 grok / claude / openai / gemini / deepseek / relay。", "密钥用上面对应那一家的。"] },
 	{ name: "ComposeModel", value: "", desc: ["[写作工具] 单独用的模型名称", "留空用那一家上面填的模型。"] },
+	{ name: "ComposeThinkingLevel", value: "", desc: ["[写作工具] 单独的思考强度", "留空：模型和对话一样时沿用对话的思考强度，换了模型就按内置自动策略。"] },
 	{ name: "VisionProvider", value: "", desc: ["[视觉智能] 单独用哪一家", "留空和 Siri 对话用同一家。", "要选能识图的模型。"] },
 	{ name: "VisionModel", value: "", desc: ["[视觉智能] 单独用的模型名称", "留空用那一家上面填的模型。"] },
+	{ name: "VisionThinkingLevel", value: "", desc: ["[视觉智能] 单独的思考强度", "留空：模型和对话一样时沿用对话的思考强度，换了模型就按内置自动策略。"] },
 	{ name: "ThinkingLevel", value: "", desc: ["[对话] 思考强度", "留空按内置自动策略；支持模型对应的档位（如 minimal / low / medium / high / xhigh / max / none / off）或自定义值。"] },
 	{ name: "WebSearch", value: "0", options: ON_OFF, desc: ["[联网] 联网搜索", "    ├ 1: Siri 对话和视觉智能先上网搜索再回答并附来源卡片", "    └ 0: 不联网（默认）", "支持内置 Grok / Claude / ChatGPT / Gemini / DeepSeek（deepseek-flash），以及 Responses / Claude 格式的中转与自定义服务商。"] },
 	{

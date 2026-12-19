@@ -229,8 +229,8 @@ export const fillPlaceholders = values => text => text.replace(/\{(provider|mode
 export const FEATURE_MODEL_PREFIX = { compose: "Compose", vision: "Vision" };
 
 /**
- * 某个功能实际要用的参数：写作工具、视觉智能可以单独选服务商和模型（ComposeProvider / ComposeModel，VisionProvider / VisionModel），
- * 没选的沿用对话的 Provider 和模型。换了服务商或模型时，对话的思考强度不一定适用，改回自动。
+ * 某个功能实际要用的参数：写作工具、视觉智能可以单独选服务商、模型和思考强度（ComposeProvider / ComposeModel / ComposeThinkingLevel，Vision… 同理），
+ * 没选的沿用对话的。思考强度没单独选、又换了服务商或模型时，对话的思考强度不一定适用，改回自动。
  * @param {Record<string, string>} args 参数
  * @param {string} feature 功能：chat / compose / vision
  * @returns {Record<string, string>} 这个功能用的参数（没有单独设置时就是 args 本身）
@@ -240,7 +240,8 @@ export function featureArgs(args, feature) {
 	if (!prefix) return args;
 	const raw = String(args[`${prefix}Provider`] ?? "").trim();
 	const model = String(args[`${prefix}Model`] ?? "").trim();
-	if (!raw && !model) return args;
+	const level = String(args[`${prefix}ThinkingLevel`] ?? "").trim();
+	if (!raw && !model && !level) return args;
 	const main = resolveProviderName(args.Provider || DEFAULT_PROVIDER);
 	const name = raw ? resolveProviderName(raw) : main;
 	// 填得不对：交给 resolveConfig 报错
@@ -250,7 +251,8 @@ export function featureArgs(args, feature) {
 		const customId = parseProviderId(name);
 		out[customId ? customName(customId, "Model") : `${PROVIDERS[name].arg}Model`] = model;
 	}
-	if (name !== main || model) out.ThinkingLevel = "";
+	if (level) out.ThinkingLevel = level;
+	else if (name !== main || model) out.ThinkingLevel = "";
 	return out;
 }
 

@@ -381,7 +381,7 @@ export function client(boot) {
 		const rows = item.missing ? [] : [staticRow("密钥", key ? "已填写" + (key.hint ? " " + key.hint : "") : blank, key || keyOptional(item) ? "" : "bad")];
 		if (status.balanceSupported) rows.push(row(label("余额"), h("span", { class: "value" }, ui.balanceBusy ? "查询中……" : status.balance || "查不到"), linkButton("刷新", refreshBalance)));
 		for (const [id, info] of Object.entries(view.featureModels || {})) {
-			if (info.custom) rows.push(staticRow(featureName(id), info.ok ? info.label + SEP + info.model : info.error, info.ok ? "" : "bad"));
+			if (info.custom) rows.push(staticRow(featureName(id), info.ok ? [info.label, info.model, info.thinking ? "思考 " + info.thinking : ""].filter(Boolean).join(SEP) : info.error, info.ok ? "" : "bad"));
 		}
 		rows.push(staticRow("设置页账号名", status.accountName));
 		rows.push(staticRow("绘图", config.image ? (config.image.ok ? config.image.label + SEP + config.image.model : config.image.error) : "未启用", config.image && !config.image.ok ? "bad" : ""));
@@ -468,24 +468,27 @@ export function client(boot) {
 
 	/** 模型能力来自当前服务商的接口，不能沿用其他服务商或中转地址的结果。 */
 	const modelMetaKey = target => {
-		const item = target === "image" ? imageProvider() : provider();
+		const feature = FEATURE_MODELS.find(entry => entry.id === target);
+		const item = target === "image" ? imageProvider() : (feature && pickProvider(val, feature.prefix + "Provider")) || provider();
 		const url = item?.relay ? val("RelayURL") : item?.custom ? val(fieldName(item.cid, "URL")) : "";
-		const format = target === "chat" ? (item?.relay ? val("RelayFormat") : item?.format) : "";
+		const format = target !== "image" ? (item?.relay ? val("RelayFormat") : item?.format) : "";
 		return JSON.stringify([item?.id, url, format]);
 	};
 
 	/** 按「接口返回的实时能力 → 官方依据表 → 手填输入框」决定当前模型的思考强度控件 */
 	const resolveThinkingSpec = (target, model) => {
 		const raw = String(model || "").trim();
-		const cached = ui.modelMeta[target];
-		const meta = cached?.key === modelMetaKey(target) ? cached.meta : {};
+		const scope = target === "image" ? "image" : "chat";
+		// 写作工具、视觉智能：自己点「选择」拿到的能力优先；同一家时也可以用对话那边拿到的
+		const cached = [ui.modelMeta[target], target !== scope && ui.modelMeta.chat].find(entry => entry && entry.key === modelMetaKey(target));
+		const meta = cached ? cached.meta : {};
 		const apiMeta = raw ? meta[raw] || meta[raw.replace(/^models\//i, "")] : null;
 		if (apiMeta?.levels?.length) return { kind: "select", levels: apiMeta.levels, note: "可选档位来自服务商接口。" };
 		if (apiMeta?.thinking === false) return { kind: "none", note: "接口返回该模型不支持思考" };
 		const norm = raw.replace(/^models\//i, "").replace(/^[a-z0-9._-]+\//i, "");
 		if (norm) {
 			for (const entry of view.thinkingCatalog || []) {
-				if (entry.scope && entry.scope !== target) continue;
+				if (entry.scope && entry.scope !== scope) continue;
 				if (!new RegExp(entry.match, "i").test(norm)) continue;
 				if (entry.fixed || entry.unsupported) return { kind: "none", note: entry.note || (entry.fixed ? "固定为 " + entry.fixed : "不支持思考强度") };
 				if (entry.levels?.length) return { kind: "select", levels: entry.levels, default: entry.default, preset: entry.preset, note: entry.note || "" };
@@ -714,7 +717,9 @@ export function client(boot) {
 					after: () => renderOne("fmodel"),
 				}),
 			);
-			rows.push(textRow({ title: "模型", name: item.prefix + "Model", placeholder: fallbackModel || "必填", after: linkButton("选择", () => pickModel(item.id)) }));
+			const thinking = thinkingSlotRow(item.id, item.prefix + "ThinkingLevel", () => val(item.prefix + "Model").trim() || fallbackModel);
+			rows.push(textRow({ title: "模型", name: item.prefix + "Model", placeholder: fallbackModel || "必填", after: linkButton("选择", () => pickModel(item.id)), onedit: thinking.refresh }));
+			rows.push(thinking.slot);
 			// 换了一家、而那一家还没填密钥：直接在这里填（和那一家在「对话模型」里的密钥是同一把）
 			if (chosen && chosen.id !== main.id && !chosen.missing && !chosen.custom && !view.secrets[keyName(chosen)] && !val(keyName(chosen))) rows.push(secretRow(chosen.label + " 的密钥", chosen));
 			const result = ui.featureTest[item.id];
@@ -725,8 +730,8 @@ export function client(boot) {
 		return group(
 			"按功能选模型",
 			rows,
-			"服务商留空，就和 Siri 对话用同一家；模型留空，就用那一家在上面填的模型。\n可以混用不同的服务商，比如 Siri 用 DeepSeek，写作工具用 Gemini。\n密钥用的是那一家自己的；单独选的模型，思考强度用自动。",
-			"写作工具、视觉智能可以单独用别的服务商或模型",
+			"服务商留空，就和 Siri 对话用同一家；模型留空，就用那一家在上面填的模型。\n可以混用不同的服务商，比如 Siri 用 DeepSeek，写作工具用 Gemini；也可以都用同一个模型、只把思考强度设得不一样。\n思考强度选「自动」：模型和对话一样时沿用对话的，换了模型就按内置策略。\n密钥用的是那一家自己的。",
+			"写作工具、视觉智能可以单独选服务商、模型和思考强度",
 		);
 	};
 

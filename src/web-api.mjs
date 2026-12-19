@@ -88,9 +88,10 @@ function summarize(cfg, image) {
 function describeFeatureModels(args) {
 	return Object.fromEntries(
 		Object.entries(FEATURE_MODEL_PREFIX).map(([feature, prefix]) => {
-			const custom = Boolean(String(args[`${prefix}Provider`] ?? "").trim() || String(args[`${prefix}Model`] ?? "").trim());
-			const cfg = resolveConfig(featureArgs(args, feature));
-			return [feature, { custom, ok: cfg.ok, label: cfg.label, model: cfg.model, ...(cfg.ok ? {} : { error: plain(cfg.error) }) }];
+			const custom = ["Provider", "Model", "ThinkingLevel"].some(field => String(args[`${prefix}${field}`] ?? "").trim());
+			const own = featureArgs(args, feature);
+			const cfg = resolveConfig(own);
+			return [feature, { custom, ok: cfg.ok, label: cfg.label, model: cfg.model, thinking: String(own.ThinkingLevel ?? "").trim(), ...(cfg.ok ? {} : { error: plain(cfg.error) }) }];
 		}),
 	);
 }

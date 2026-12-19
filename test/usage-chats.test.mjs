@@ -130,6 +130,10 @@ test("featureArgs：写作工具、视觉智能可以换成另一家服务商和
 	assert.deepEqual([compose.ok, compose.provider, compose.model], [true, "gemini", "gemini-3.5-flash-lite"]);
 	const vision = featureArgs({ ...args, VisionModel: "deepseek-pro" }, "vision");
 	assert.deepEqual([vision.Provider, vision.DeepSeekModel, vision.ThinkingLevel], ["deepseek", "deepseek-pro", ""], "同一家换模型，思考强度改回自动");
+	assert.equal(featureArgs({ ...args, ComposeModel: "deepseek-pro", ComposeThinkingLevel: "medium" }, "compose").ThinkingLevel, "medium", "单独选了思考强度就用它");
+	const sameModel = featureArgs({ ...args, VisionThinkingLevel: "low" }, "vision");
+	assert.deepEqual([sameModel.Provider, sameModel.DeepSeekModel, sameModel.ThinkingLevel], ["deepseek", undefined, "low"], "只改思考强度：同一家、同一个模型");
+	assert.equal(featureArgs({ ...args, ComposeThinkingLevel: "medium" }, "chat").ThinkingLevel, "high", "对话不受影响");
 	const bad = resolveConfig(featureArgs({ ...args, VisionProvider: "nope" }, "vision"));
 	assert.equal(bad.ok, false);
 });
@@ -188,8 +192,27 @@ test("面板「按功能选模型」：写作工具换成另一家，那一家�
 	panel.choose(panel.select(CARD, "服务商"), "gemini");
 	assert.equal(panel.hasRow(CARD, "Gemini 的密钥"), true, "Gemini 还没有密钥");
 	assert.equal(panel.barCount(), "1 项未保存");
+	assert.ok(panel.labels(CARD).filter(text => text === "思考强度").length >= 2, "每个功能都有自己的思考强度");
 	panel.button("测试写作工具的模型").click();
 	await panel.settle();
 	const call = panel.calls.at(-1);
 	assert.deepEqual([call.action, call.body.target, call.body.values.ComposeProvider], ["test", "compose", "gemini"]);
+});
+
+test("同一个 Gemini 模型，写作工具单独用 medium、对话用 low：各自发出对应的思考强度", async t => {
+	const geminiReply = { candidates: [{ content: { parts: [{ text: "好" }] } }] };
+	const up = await startUpstream((_, res) => reply(res, geminiReply));
+	t.after(() => {
+		surge.route = url => url;
+		return up.close();
+	});
+	surge.reset();
+	surge.route = url => url.replace("https://generativelanguage.googleapis.com", up.url);
+	const args = { Provider: "gemini", GeminiKey: "g-1", GeminiModel: "gemini-4-neon", ThinkingLevel: "low", ComposeThinkingLevel: "medium" };
+	await trigger({ args });
+	await trigger({ args, body: composeBody([{ type: "text", text: "写个请假条" }]) });
+	const levels = up.requests.map(request => JSON.stringify(request.body.generationConfig?.thinkingConfig ?? {}));
+	assert.match(levels[0], /low/i);
+	assert.match(levels[1], /medium/i);
+	assert.ok(up.requests.every(request => request.url.includes("gemini-4-neon")));
 });
