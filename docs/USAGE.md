@@ -221,7 +221,7 @@ security dump-trust-settings -d
   - **Claude 格式**（内置 Claude、中转选 `anthropic` 或自定义服务商选 Claude 格式）：自动带上 `web_search_20250305`。Claude 模型可与画图同请求共存；若经兼容中转在 Claude 格式下调用 Gemini（映射为 Google Search），与画图由模型自动切换。
   - **DeepSeek 的 `deepseek-flash`**：带上 `deepseek_web_search` 与 `deepseek_read_url` 两个工具，关闭思考，与画图由模型自动切换（上游限制原因见[已知限制](#已知限制)）。
 - 回答下面附来源卡片。模块把各家返回的引用（`message.annotations`、Responses `annotations`、xAI 顶层 `citations`、Gemini `groundingMetadata.groundingChunks`、Anthropic `citations` 及 `web_search_tool_result`）统一转成千问的 `url_citation`：同一个网址只留一条，只收 http(s) 开头的，最多 20 条。
-- 用于 Siri 对话、视觉智能（及面板测试）；写作工具不联网。
+- 用于 Siri 对话、写作工具、视觉智能（及面板测试）。写作工具联网后会变慢，等不到结果就把 `Timeout` 调大；写作工具的回答不附来源卡片。
 - 上游拒绝工具时一级一级去掉再试：联网和画图都开着，先只去掉联网（画图照旧，这次回答不联网），还被拒才全去掉（只能聊天）。Claude 的管理员关了联网搜索时也这样处理，日志里有说明。
 - 追问时只带上回答文字，上一轮读过的链接内容不会带上。
 - 搜索比普通回答慢，等不到结果就把 `Timeout` 调大。

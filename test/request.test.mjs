@@ -1322,7 +1322,7 @@ test("联网搜索与画图自动切换（DeepSeek / Gemini）：首轮由模型
 	assert.deepEqual(citationsIn(t3.frames), [{ index: 0, title: "科技新闻", url: "https://news.example/ai" }]);
 });
 
-test("联网工具给 Siri 对话和视觉智能（写作工具不带）；不支持的型号不带；上游拒收 tools 时自动降级重试", async t => {
+test("联网工具给 Siri 对话、写作工具和视觉智能；不支持的型号不带；上游拒收 tools 时自动降级重试", async t => {
 	const up = await startUpstream((req, res) => {
 		if (req.body.tools && JSON.stringify(req.body.messages).includes("拒收测试")) return reply(res, { error: { message: "Unsupported parameter: tools" } }, 400);
 		if (req.body.tools && Array.isArray(req.body.messages[1].content)) return reply(res, WEB_ANSWER);
@@ -1340,7 +1340,7 @@ test("联网工具给 Siri 对话和视觉智能（写作工具不带）；不�
 	assert.equal("tools" in up.requests[0].body, false, "deepseek-v4-pro 文档里没有联网工具");
 
 	await trigger({ args, body: writeAsk("写个请假条") });
-	assert.equal("tools" in up.requests[1].body, false, "写作工具不联网");
+	assert.deepEqual(up.requests[1].body.tools, DEEPSEEK_WEB_TOOLS, "写作工具开启联网后也带联网工具");
 
 	const vision = await trigger({ args, headers: { "user-agent": AGENTS.vision }, body: visionBody([IMG]) });
 	assert.deepEqual(up.requests[2].body.tools, DEEPSEEK_WEB_TOOLS, "视觉智能开启联网后带联网工具");

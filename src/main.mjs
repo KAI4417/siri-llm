@@ -122,7 +122,7 @@ async function drawImage(cfg, messages, call, replyText, left) {
 }
 
 /**
- * 处理写作工具里的「撰写」：只请求模型写文字（不画图），回答按约定的格式拆成正文和三条修改建议。
+ * 处理写作工具里的「撰写」：只请求模型写文字（不画图；开了联网搜索时带联网工具），回答按约定的格式拆成正文和三条修改建议。
  * @param {object} cfg resolveConfig 的成功结果
  * @param {object[]} messages 内部消息
  * @param {number} started 开始时间（毫秒），用来算还剩多少时间
@@ -130,8 +130,10 @@ async function drawImage(cfg, messages, call, replyText, left) {
  */
 async function compose(cfg, messages, started) {
 	const input = cfg.vision ? messages : stripImages(messages);
+	const left = () => secondsLeft(started, cfg.timeout);
 	try {
-		const reply = await callModel(cfg, input, { system: composeSystem(cfg.composePrompt), timeout: secondsLeft(started, cfg.timeout) });
+		// 开了联网搜索时，写作工具也带上服务端联网工具（不画图）；上游不接受时 askModel 会去掉工具再试
+		const reply = await askModel(cfg, input, { serverTools: cfg.serverTools, system: composeSystem(cfg.composePrompt) }, left);
 		const { body, refinements } = splitCompose(reply.text);
 		return body ? { ok: true, kind: "text", text: body, refinements } : { ...failure(cfg, "模型没有返回内容。"), refinements: BLANK_REFINEMENTS };
 	} catch (error) {
