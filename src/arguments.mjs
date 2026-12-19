@@ -1,5 +1,6 @@
 import { DEFAULT_ACCOUNT_TEXT } from "./config.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS } from "./providers.mjs";
+import { CURRENCIES } from "./usage.mjs";
 
 /**
  * 官方服务商的「密钥 + 模型名」两个参数。
@@ -34,6 +35,10 @@ export const ARGUMENTS = [
 	{ name: "RelayKey", value: "", desc: ["[中转] 密钥", "自己搭的中转不需要密钥时可以留空。"] },
 	{ name: "RelayModel", value: "", desc: ["[中转] 模型名称", "按中转给的名称填写，必填。"] },
 	{ name: "RelayFormat", value: "openai", options: ["openai", "responses", "anthropic"], desc: ["[中转] 接口格式", "    ├ openai: OpenAI Chat 格式（/chat/completions）", "    ├ responses: OpenAI Responses 格式（/responses，支持 GPT 联网）", "    └ anthropic: Claude 格式（/messages，支持 Claude/Gemini 联网）", "不确定就保持 openai。"] },
+	{ name: "ComposeProvider", value: "", desc: ["[写作工具] 单独用哪一家", "留空和 Siri 对话用同一家。", "可以填 grok / claude / openai / gemini / deepseek / relay。", "密钥用上面对应那一家的。"] },
+	{ name: "ComposeModel", value: "", desc: ["[写作工具] 单独用的模型名称", "留空用那一家上面填的模型。"] },
+	{ name: "VisionProvider", value: "", desc: ["[视觉智能] 单独用哪一家", "留空和 Siri 对话用同一家。", "要选能识图的模型。"] },
+	{ name: "VisionModel", value: "", desc: ["[视觉智能] 单独用的模型名称", "留空用那一家上面填的模型。"] },
 	{ name: "ThinkingLevel", value: "", desc: ["[对话] 思考强度", "留空按内置自动策略；支持模型对应的档位（如 minimal / low / medium / high / xhigh / max / none / off）或自定义值。"] },
 	{ name: "WebSearch", value: "0", options: ON_OFF, desc: ["[联网] 联网搜索", "    ├ 1: Siri 对话和视觉智能先上网搜索再回答并附来源卡片", "    └ 0: 不联网（默认）", "支持内置 Grok / Claude / ChatGPT / Gemini / DeepSeek（deepseek-flash），以及 Responses / Claude 格式的中转与自定义服务商。"] },
 	{
@@ -55,6 +60,7 @@ export const ARGUMENTS = [
 		value: DEFAULT_ACCOUNT_TEXT,
 		desc: ["[设置页] 账号名处显示的文字", "可以用：{provider} 服务商、{model} 模型名、{balance} 余额。", "用「 · 」隔开成几段，哪一段的内容是空的，这一段就不显示。", "目前只有 DeepSeek 能查余额。"],
 	},
+	{ name: "Currency", value: "CNY", desc: ["[用量] 花费用哪种货币显示", `可以填：${CURRENCIES.join(" / ")}。`, "按 models.dev 的公开价格和当天汇率估算本月花费。", "赠金、免费额度和联网搜索的费用不计算在内。"] },
 	{ name: "ImageProtocol", value: "sync", options: ["sync", "sub2api"], desc: ["[画图] 中转绘图协议", "    ├ sync: 同步（默认）", "    └ sub2api: Sub2API 异步任务"] },
 	{ name: "ImageWait", value: "20", options: ["20", "0", "10", "40"], desc: ["[画图] 异步轮询秒数", "    ├ 20: 20 秒（默认）", "    ├ 0: 只提交，稍后手动取回", "    ├ 10: 10 秒", "    └ 40: 40 秒"] },
 	{ name: "EnableChat", value: "1", options: ON_OFF, desc: ["[接管] Siri 对话", "    ├ 1: 用你的模型回答（默认）", "    └ 0: 原样交给千问"] },

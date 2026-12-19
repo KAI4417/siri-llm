@@ -112,7 +112,7 @@ test("网页端程序：调用的接口都存在，而且后端的每个接口�
 
 test("网页端程序：自给自足、体积合理、没有 emoji", () => {
 	assert.ok(source.startsWith("function client(boot)"));
-	assert.ok(source.length < 60_000, `太大了：${source.length}`);
+	assert.ok(source.length < 80_000, `太大了：${source.length}`);
 	assert.ok(!new RegExp(`\\p{Extended_Pictographic}|${String.fromCharCode(0xfe0f)}`, "u").test(source));
 	// 在一个什么都没有的环境里运行：只要引用了模块里的变量，就会在这里报 ReferenceError
 	const sandbox = { document: { getElementById: () => ({ append() {}, replaceChildren() {} }), createElement: () => ({ append() {}, addEventListener() {}, classList: { toggle() {} }, setAttribute() {} }), createElementNS: () => ({ append() {}, setAttribute() {} }) }, fetch: () => new Promise(() => {}), setTimeout, clearTimeout };

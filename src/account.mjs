@@ -1,4 +1,5 @@
 import { getBalance } from "./balance.mjs";
+import { pricingStale, refreshPricing, usageSummary } from "./usage.mjs";
 import { base64ToBytes } from "./bytes.mjs";
 import { resolveConfig } from "./config.mjs";
 import { isEnabled } from "./features.mjs";
@@ -27,10 +28,10 @@ export function accountId(headers) {
 }
 
 /**
- * 按模板生成账号名。模板用「 · 」分成几段，每段里可以放 {provider} {model} {balance}；
+ * 按模板生成账号名。模板用「 · 」分成几段，每段里可以放 {provider} {model} {balance} {cost}；
  * 哪一段里有内容为空的占位符，这一段就整段不显示。
  * @param {string} template 如 "{model} · {balance}"
- * @param {{provider?:string,model?:string,balance?:string}} values 各占位符的值
+ * @param {{provider?:string,model?:string,balance?:string,cost?:string}} values 各占位符的值
  * @returns {string} 生成的账号名；全部为空时返回空字符串
  */
 export function renderAccountName(template, values) {
@@ -53,11 +54,24 @@ export function renderAccountName(template, values) {
  * 设置页里显示的账号名。
  * @param {object} cfg resolveConfig 的结果（成功或失败都可以）
  * @param {string} [balance] 余额文本；查不到或这家不支持时不传
+ * @param {string} [cost] 本月花费的估算（如 ¥3.20）；没有时不传
  * @returns {string} 配置好了按 AccountText 模板生成（全部为空时退回服务商名称），没配好显示「未配置」
  */
-export function describeAccount(cfg, balance) {
+export function describeAccount(cfg, balance, cost) {
 	if (!cfg.ok) return `${cfg.label ?? "Siri 大模型"}${SEPARATOR}未配置`;
-	return renderAccountName(cfg.accountText, { provider: cfg.label, model: cfg.model, balance }) || cfg.label;
+	return renderAccountName(cfg.accountText, { provider: cfg.label, model: cfg.model, balance, cost: cost ? `本月 ${cost}` : "" }) || cfg.label;
+}
+
+/**
+ * 账号名模板里用到 {cost} 时，先更新价格和汇率（有缓存），再算本月花费。
+ * @param {object} cfg resolveConfig 的成功结果
+ * @param {string} currency 货币代码
+ * @returns {Promise<string>} 如 ¥3.20；没用到 {cost} 或算不出来时为空串
+ */
+export async function accountCost(cfg, currency) {
+	if (!cfg.ok || !cfg.accountText.includes("{cost}")) return "";
+	if (pricingStale(currency)) await refreshPricing({ currency, timeout: 5, policy: cfg.policy });
+	return usageSummary(currency).text;
 }
 
 /**
@@ -74,7 +88,8 @@ export async function run() {
 			return complete({});
 		}
 		const cfg = resolveConfig(args);
-		const name = describeAccount(cfg, cfg.ok ? await getBalance(cfg) : undefined);
+		const [balance, cost] = cfg.ok ? await Promise.all([getBalance(cfg), accountCost(cfg, args.Currency || "CNY").catch(() => "")]) : [];
+		const name = describeAccount(cfg, balance, cost);
 		log.info(`账号信息：${name}`);
 		complete({ response: { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify({ id: accountId(globalThis.$request?.headers), name }) } });
 	} catch (error) {

@@ -1,9 +1,10 @@
 import { describeAccount } from "./account.mjs";
+import { clearChats, describeChats } from "./chats.mjs";
 import { ARGUMENTS } from "./arguments.mjs";
 import { cachedBalance, getBalance, supportsBalance } from "./balance.mjs";
 import { bytesToBase64 } from "./bytes.mjs";
 import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
-import { TIMEOUT, defaultSystemPrompt, maskKey, resolveConfig, resolveImageConfig } from "./config.mjs";
+import { FEATURE_MODEL_PREFIX, PROMPT_PLACEHOLDERS, TIMEOUT, defaultSystemPrompt, featureArgs, maskKey, resolveConfig, resolveImageConfig } from "./config.mjs";
 import { USER_AGENT } from "./constants.mjs";
 import { CUSTOM_FIELDS, FORMATS, MAX_CUSTOM, TEMPLATES, customName, parseIds, parseProviderId } from "./custom.mjs";
 import { describeFeatures } from "./features.mjs";
@@ -19,6 +20,7 @@ import { readState, recordTest, resetStats } from "./state.mjs";
 import { testModel } from "./test-model.mjs";
 import { THINKING_CATALOG } from "./thinking.mjs";
 import { isGeminiURL } from "./urls.mjs";
+import { CURRENCIES, pricingStale, refreshPricing, usageSummary } from "./usage.mjs";
 import { DEFAULT_VISION_PROMPT } from "./vision.mjs";
 
 /**
@@ -28,7 +30,7 @@ import { DEFAULT_VISION_PROMPT } from "./vision.mjs";
  */
 
 /** 各个操作最多等多少秒。浏览器等不到数据超过一分钟就会放弃，所以都要比 60 小 */
-const WAIT = { test: 50, models: 15, draw: 55, balance: 8 };
+const WAIT = { test: 50, models: 15, draw: 55, balance: 8, cost: 10 };
 const DRAW_PROMPT = "a baby penguin on an ice floe, flat illustration";
 /** 版本号：打包时由 esbuild 换成 package.json 里的值（见 bundle-options.mjs）；直接运行源码（测试、本地预览）时没有，面板里显示「开发版」 */
 const VERSION = typeof __SIRI_LLM_VERSION__ === "undefined" ? "" : __SIRI_LLM_VERSION__;
@@ -77,6 +79,27 @@ function summarize(cfg, image) {
 		image: image === null ? null : image.ok ? { ok: true, label: image.label, model: image.model } : { ok: false, error: plain(image.error) },
 	};
 }
+
+/**
+ * 写作工具、视觉智能各自实际用的模型（单独选过的才算 custom）。
+ * @param {Record<string, string>} args 参数
+ * @returns {Record<string, {custom:boolean,ok:boolean,label?:string,model?:string,error?:string}>} 功能 → 概况
+ */
+function describeFeatureModels(args) {
+	return Object.fromEntries(
+		Object.entries(FEATURE_MODEL_PREFIX).map(([feature, prefix]) => {
+			const custom = Boolean(String(args[`${prefix}Provider`] ?? "").trim() || String(args[`${prefix}Model`] ?? "").trim());
+			const cfg = resolveConfig(featureArgs(args, feature));
+			return [feature, { custom, ok: cfg.ok, label: cfg.label, model: cfg.model, ...(cfg.ok ? {} : { error: plain(cfg.error) }) }];
+		}),
+	);
+}
+
+/** 本月花费给前端看的样子（不含 token 数） */
+const describeCost = args => {
+	const summary = usageSummary(args.Currency || "CNY");
+	return { month: summary.month, currency: summary.currency, text: summary.text, calls: summary.calls, missing: summary.missing, priced: summary.priced, stale: pricingStale(summary.currency) };
+};
 
 /**
  * 面板需要的全部信息：当前生效的设置（密钥只给遮蔽后的样子）、服务商清单、内置提示词、运行状态。
@@ -151,12 +174,16 @@ export function buildView() {
 		imageTasks: imageTasks(resolveImageConfig(args)),
 		history: records.map(describeEntry),
 		config: summarize(cfg, resolveImageConfig(args)),
+		featureModels: describeFeatureModels(args),
+		cost: describeCost(args),
+		currencies: CURRENCIES,
+		placeholders: PROMPT_PLACEHOLDERS,
 		status: {
 			test: test ? describeTest(test) : "",
 			testOk: test ? test.ok : null,
 			balance: balance ?? null,
 			balanceSupported: cfg.ok && supportsBalance(cfg),
-			accountName: describeAccount(cfg, balance),
+			accountName: describeAccount(cfg, balance, usageSummary(args.Currency || "CNY").text),
 		},
 	};
 }
@@ -208,11 +235,11 @@ function save({ set = {}, remove = [] }) {
 
 /**
  * 用草稿里的设置问模型一句话，并记下结果（Surge 里的面板也会显示）。
- * @param {{values?:object,prompt?:string}} body values 是草稿；prompt 是要问的话，不填就问 pong
+ * @param {{values?:object,prompt?:string,target?:string}} body values 是草稿；prompt 是要问的话，不填就问 pong；target 是测哪个功能用的模型（compose / vision，不填就是 Siri 对话）
  * @returns {Promise<object>} { ok, label, model, ms, reply | error }
  */
-async function test({ values, prompt }) {
-	const cfg = resolveConfig(draftArgs(values));
+async function test({ values, prompt, target }) {
+	const cfg = resolveConfig(featureArgs(draftArgs(values), target));
 	if (!cfg.ok) return { ok: false, error: plain(cfg.error) };
 	const text = typeof prompt === "string" ? prompt.trim().slice(0, 2000) : "";
 	const { reply, sources, ...result } = await testModel(cfg, { ...(text && { text }), timeout: Math.min(cfg.timeout, WAIT.test) });
@@ -222,7 +249,7 @@ async function test({ values, prompt }) {
 
 /**
  * 向服务商要模型列表，让面板里可以直接选。
- * @param {{values?:object,target?:"chat"|"image"}} body values 是草稿；target 是给对话还是给绘图选
+ * @param {{values?:object,target?:"chat"|"compose"|"vision"|"image"}} body values 是草稿；target 是给对话、写作工具、视觉智能还是绘图选
  * @returns {Promise<object>} { ok, models, hidden } 或 { ok: false, error }。选对话模型时，名字看起来不是对话的（嵌入、语音、画图……）放在 hidden 里，其余在 models 里；选绘图模型时全在 models 里
  */
 async function models({ values, target }) {
@@ -235,7 +262,10 @@ async function models({ values, target }) {
 		// Google 地址走原生 Gemini 模型列表，其余画图接口走 OpenAI 风格
 		source = { ...image, format: isGeminiURL(image.baseURL) ? "gemini" : "openai", ...(args.Policy && { policy: args.Policy }) };
 	} else {
-		source = resolveConfig(args);
+		source = resolveConfig(featureArgs(args, target));
+		// 写作工具、视觉智能单独选了中转或自定义服务商、还没填模型名时，先补个占位，好列出模型来选
+		const prefix = FEATURE_MODEL_PREFIX[target];
+		if (!source.ok && prefix && !args[`${prefix}Model`]) source = resolveConfig(featureArgs({ ...args, [`${prefix}Model`]: "-" }, target));
 		if (!source.ok) return { ok: false, error: plain(source.error) };
 	}
 	try {
@@ -284,8 +314,27 @@ async function balance() {
 	return { ok: true, balance: text ?? null, accountName: describeAccount(cfg, text) };
 }
 
+/**
+ * 更新价格表和汇率（有缓存，过期才请求），再算一次本月花费。
+ * @param {{force?:boolean}} body force 为 true 时忽略缓存
+ * @returns {Promise<{ok:true,cost:object,accountName:string}>} 本月花费和设置页账号名
+ */
+async function cost({ force = false }) {
+	const args = loadArgs();
+	await refreshPricing({ currency: args.Currency || "CNY", timeout: WAIT.cost, policy: args.Policy || undefined, force: force === true });
+	const cfg = resolveConfig(args);
+	return { ok: true, cost: describeCost(args), accountName: describeAccount(cfg, cfg.ok ? cachedBalance(cfg) : undefined, usageSummary(args.Currency || "CNY").text) };
+}
+
 const ACTIONS = {
 	state: () => buildView(),
+	cost,
+	/** 本机的对话记录（新的在前） */
+	chats: () => ({ ok: true, chats: describeChats() }),
+	"clear-chats": () => {
+		clearChats();
+		return { ok: true, chats: [] };
+	},
 	save,
 	test,
 	models,

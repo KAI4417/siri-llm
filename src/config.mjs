@@ -1,5 +1,5 @@
 import { DEFAULT_COMPOSE_PROMPT } from "./compose.mjs";
-import { customProviderId, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
+import { customName, customProviderId, parseProviderId, readCustom, resolveCustom } from "./custom.mjs";
 import { DEFAULT_VISION_PROMPT } from "./vision.mjs";
 import { DEFAULT_PROVIDER, PROVIDERS, resolveProviderName, resolveServerTools } from "./providers.mjs";
 import { buildChatThinkingBody, buildImageThinkingExtra, findThinkingEntry } from "./thinking.mjs";
@@ -215,6 +215,45 @@ function resolveBuiltin(name, text) {
 	};
 }
 
+/** 提示词里可以用的占位符：{provider} 服务商、{model} 对话模型、{image_model} 绘图模型 */
+export const PROMPT_PLACEHOLDERS = ["provider", "model", "image_model"];
+
+/**
+ * 把提示词里的占位符换成当前的值（没开画图时 {image_model} 换成「未启用」）。
+ * @param {{provider?:string,model?:string,image_model?:string}} values 各占位符的值
+ * @returns {(text: string) => string} 替换函数；不认识的 {xxx} 原样保留
+ */
+export const fillPlaceholders = values => text => text.replace(/\{(provider|model|image_model)\}/g, (_, key) => values[key] || (key === "image_model" ? "未启用" : ""));
+
+/** 能单独选模型的功能，和它们在参数里的前缀（Siri 对话用的就是 Provider 本身） */
+export const FEATURE_MODEL_PREFIX = { compose: "Compose", vision: "Vision" };
+
+/**
+ * 某个功能实际要用的参数：写作工具、视觉智能可以单独选服务商和模型（ComposeProvider / ComposeModel，VisionProvider / VisionModel），
+ * 没选的沿用对话的 Provider 和模型。换了服务商或模型时，对话的思考强度不一定适用，改回自动。
+ * @param {Record<string, string>} args 参数
+ * @param {string} feature 功能：chat / compose / vision
+ * @returns {Record<string, string>} 这个功能用的参数（没有单独设置时就是 args 本身）
+ */
+export function featureArgs(args, feature) {
+	const prefix = FEATURE_MODEL_PREFIX[feature];
+	if (!prefix) return args;
+	const raw = String(args[`${prefix}Provider`] ?? "").trim();
+	const model = String(args[`${prefix}Model`] ?? "").trim();
+	if (!raw && !model) return args;
+	const main = resolveProviderName(args.Provider || DEFAULT_PROVIDER);
+	const name = raw ? resolveProviderName(raw) : main;
+	// 填得不对：交给 resolveConfig 报错
+	if (!name) return { ...args, Provider: raw };
+	const out = { ...args, Provider: name };
+	if (model) {
+		const customId = parseProviderId(name);
+		out[customId ? customName(customId, "Model") : `${PROVIDERS[name].arg}Model`] = model;
+	}
+	if (name !== main || model) out.ThinkingLevel = "";
+	return out;
+}
+
 /**
  * 把参数整理成一份可直接用的配置。
  * @param {Record<string, string>} args parseArgument 的结果（再加上设置面板里保存的）
@@ -237,15 +276,16 @@ export function resolveConfig(args) {
 	const search = text("WebSearch") === "1" ? resolveServerTools(base) : null;
 	const image = resolveImageConfig(args);
 	const maxTokens = Number.parseInt(text("MaxTokens"), 10);
+	const fill = fillPlaceholders({ provider: base.label, model: base.model, image_model: image?.ok ? image.model : "" });
 	return {
 		...base,
 		...(search && { serverTools: search.tools, ...(search.exclusive && { toolsExclusive: true }) }),
 		maxTokens: maxTokens > 0 ? maxTokens : undefined,
 		timeout: Math.min(TIMEOUT.max, Math.max(TIMEOUT.min, Number.parseInt(text("Timeout"), 10) || TIMEOUT.default)),
 		policy: text("Policy") || undefined,
-		system: text("SystemPrompt") || defaultSystemPrompt(image?.ok === true),
-		composePrompt: text("ComposePrompt") || DEFAULT_COMPOSE_PROMPT,
-		visionPrompt: text("VisionPrompt") || DEFAULT_VISION_PROMPT,
+		system: fill(text("SystemPrompt")) || defaultSystemPrompt(image?.ok === true),
+		composePrompt: fill(text("ComposePrompt")) || DEFAULT_COMPOSE_PROMPT,
+		visionPrompt: fill(text("VisionPrompt")) || DEFAULT_VISION_PROMPT,
 		image,
 		accountText: text("AccountText") || DEFAULT_ACCOUNT_TEXT,
 	};

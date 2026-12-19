@@ -1,6 +1,8 @@
 import { secondsLeft } from "./budget.mjs";
+import { recordChat } from "./chats.mjs";
 import { BLANK_REFINEMENTS, composeSystem, splitCompose } from "./compose.mjs";
-import { defaultSystemPrompt, resolveConfig } from "./config.mjs";
+import { defaultSystemPrompt, featureArgs, resolveConfig } from "./config.mjs";
+import { ENTRY_PATH, OAUTH_HOST } from "./constants.mjs";
 import { FEATURE_NAMES, identifyFeature, isEnabled } from "./features.mjs";
 import { headerOf } from "./headers.mjs";
 import { IMAGE_TOOL, canEditImages, generateImage, publishImage, sourceImages } from "./image.mjs";
@@ -18,6 +20,20 @@ import { noVisionText, visionSummary } from "./vision.mjs";
 const SSE_HEADERS = { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" };
 /** 配置有问题、拿不到服务商网址时，continue_url 用千问官网 */
 const FALLBACK_SITE = "https://m.qianwen.com/";
+
+/** 设置面板「记录」页的地址：先经过「反馈与申诉」的入口拿到访问令牌，再跳到面板里的这一条 */
+const chatsUrl = id => `https://${OAUTH_HOST}${ENTRY_PATH}?go=chats&c=${encodeURIComponent(id)}`;
+
+/** 最后一条用户消息里的全部文字（对话记录用，写作工具的要求可能有好几行） */
+const fullQuestion = messages =>
+	(messages.findLast(message => message.role === "user")?.parts ?? [])
+		.filter(part => part.type === "text" && !part.text.startsWith("[图片："))
+		.map(part => part.text)
+		.join("\n")
+		.trim();
+
+/** 最后一条用户消息里有没有照片 */
+const hasPhoto = messages => Boolean(messages.findLast(message => message.role === "user")?.parts.some(part => part.type === "image"));
 /** 总共允许的时间用掉大半之后，剩下不足这么多秒就不再发起新的请求（画图、重试），直接说明原因 */
 const MIN_SECONDS = 5;
 
@@ -199,7 +215,8 @@ async function converse(cfg, messages, started) {
 	const isDefaultDrawPrompt = cfg.system === defaultSystemPrompt(true);
 	const tools = canDraw ? (split ? [IMAGE_TOOL, SEARCH_TOOL] : [IMAGE_TOOL]) : undefined;
 	const serverTools = split ? undefined : cfg.serverTools;
-	const system = split && isDefaultDrawPrompt ? `${cfg.system}\n${PROMPT_SEARCH}` : undefined;
+	// 自定义提示词也补上联网的说明：不补的话，模型不知道什么时候该调用 search_web
+	const system = split ? `${cfg.system}\n${PROMPT_SEARCH}` : undefined;
 
 	let reply;
 	try {
@@ -281,7 +298,7 @@ export async function run() {
 			return finish({});
 		}
 		const { session, messages } = openSession(globalThis.$request?.url, request.messages);
-		const cfg = resolveConfig(args);
+		const cfg = resolveConfig(featureArgs(args, feature));
 		const started = Date.now();
 		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
 		const ms = Date.now() - started;
@@ -296,7 +313,9 @@ export async function run() {
 			rememberConversation(session.id, [...talk, { role: "assistant", parts: assistantParts }]);
 		}
 
-		const continueUrl = cfg.site || FALLBACK_SITE;
+		// 「继续对话」打开设置面板的对话记录，定位到这一条（可以复制、再去别处修改）；没记下来时退回服务商的网页
+		const chatId = outcome.ok ? recordChat({ feature, kind: outcome.kind, label: cfg.label, model: outcome.kind === "image" ? (cfg.image?.model ?? cfg.model) : cfg.model, question: fullQuestion(messages), answer: outcome.text, site: cfg.site, photo: hasPhoto(messages) }) : "";
+		const continueUrl = chatId ? chatsUrl(chatId) : cfg.site || FALLBACK_SITE;
 		const body = buildBody({ mode, feature, contentKey, outcome, messages, continueUrl, session });
 		finish({ response: { status: 200, headers: SSE_HEADERS, body } });
 	} catch (error) {

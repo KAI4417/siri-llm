@@ -154,7 +154,7 @@ test("接口格式：Azure 的模型一栏叫「部署名」、没有「选择�
 	assert.equal(panel.input(CARD, "地址").attrs.placeholder, "https://资源名.openai.azure.com");
 	assert.equal(panel.hasRow(CARD, "部署名"), true);
 	assert.equal(panel.hasRow(CARD, "模型"), false);
-	assert.equal(panel.hasButton("选择"), false, "Azure 没法列出部署，所以没有「选择」");
+	assert.equal(panel.section(CARD).findAll(element => element.tagName === "BUTTON" && element.textContent === "选择").length, 0, "Azure 没法列出部署，所以没有「选择」");
 	assert.match(panel.section(CARD).querySelector(".foot").textContent, /api-version/);
 
 	panel.choose(panel.select(CARD, "接口格式"), "anthropic");

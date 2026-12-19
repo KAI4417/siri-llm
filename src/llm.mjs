@@ -1,4 +1,5 @@
 import { USER_AGENT } from "./constants.mjs";
+import { recordUsage, usageFromBody } from "./usage.mjs";
 import { fetch, wait } from "./deps.mjs";
 import { headerOf } from "./headers.mjs";
 import { log } from "./log.mjs";
@@ -511,5 +512,8 @@ export async function callModel(cfg, messages, { maxTokens, timeout = cfg.timeou
 	} catch (error) {
 		throw new UpstreamError(`连不上模型服务：${failureText(error)}`);
 	}
-	return parseResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"));
+	const body = typeof response.body === "string" ? response.body : "";
+	const reply = parseResponse(response.status, body, headerOf(response.headers, "content-type"));
+	recordUsage({ provider: cfg.provider, model: cfg.model, usage: usageFromBody(body) });
+	return reply;
 }

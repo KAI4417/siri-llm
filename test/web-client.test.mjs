@@ -39,10 +39,10 @@ const pressed = (panel, title) => panel.section(title).findAll(element => elemen
 
 // ---------- 启动与概览 ----------
 
-test("启动：先取一次状态（带令牌、不带 cookie），画出概览页和五个导航标签；密钥只显示遮住的样子，每一页里都没有明文", async () => {
+test("启动：先取一次状态（带令牌、不带 cookie），画出概览页和六个导航标签；密钥只显示遮住的样子，每一页里都没有明文", async () => {
 	const secret = "sk-secret-0123456789abcdef";
 	const panel = await openPanel({ args: { ...RELAY, RelayKey: secret } });
-	assert.deepEqual(panel.tabNames(), ["概览", "模型", "提示词", "接管", "设置"]);
+	assert.deepEqual(panel.tabNames(), ["概览", "模型", "提示词", "接管", "记录", "设置"]);
 	assert.equal(panel.page(), "概览");
 	assert.deepEqual(panel.titles(), ["数据", "接管状态", "最近请求"]);
 	assert.equal(panel.app.querySelector("h1").textContent, "概览");
@@ -96,7 +96,7 @@ test("概览：自己搭的中转可以不填密钥，这一行写明「中转�
 test("概览：「数据」显示成功率（带进度条和颜色）、请求数、平均耗时；「最近请求」从新到旧，放行的标灰、失败的标红并带原因", async () => {
 	const panel = await openPanel({ args: GROK, seed: seedHistory });
 	const tiles = panel.tiles();
-	assert.deepEqual(Object.keys(tiles), ["成功率", "请求", "余额", "平均耗时"]);
+	assert.deepEqual(Object.keys(tiles), ["成功率", "请求", "本月花费", "平均耗时"]);
 	assert.equal(tiles["成功率"].value, "67%");
 	assert.equal(tiles["成功率"].note, "成功 2 次 · 失败 1 次");
 	assert.equal(tiles["成功率"].meter.getAttribute("aria-label"), "成功率 67%");
@@ -106,8 +106,8 @@ test("概览：「数据」显示成功率（带进度条和颜色）、请求�
 	assert.ok(fill.hasClass("warn"), "60% 到 90% 之间是橙色");
 	assert.equal(tiles["请求"].value, "3");
 	assert.equal(tiles["请求"].note, "原样交给千问 1 次");
-	assert.equal(tiles["余额"].value, "—");
-	assert.equal(tiles["余额"].note, "这家服务商查不了");
+	assert.equal(tiles["本月花费"].value, "¥0.00", "本月没用过：0 不用等汇率");
+	assert.equal(tiles["本月花费"].note, "本月还没有调用");
 	assert.equal(tiles["平均耗时"].value, "3.0 秒", "只算成功的：(2 秒 + 4 秒) ÷ 2");
 
 	const log = panel.log();
@@ -266,7 +266,7 @@ test("清除统计：顶部卡片里显示着的测试结果也一起清掉", as
 	assert.equal(panel.hasHeroRow("最近测试"), false);
 });
 
-test("余额：DeepSeek 打开页面就自动查一次，点「刷新」再查（查的时候显示「查询中」）；「数据」里的余额同步；其余服务商没有这一行，也不查", async t => {
+test("余额：DeepSeek 打开页面就自动查一次，点「刷新」再查（查的时候显示「查询中」）；其余服务商没有这一行，也不查", async t => {
 	const up = await startFakeProvider({ other: () => ({ body: { is_available: true, balance_infos: [{ currency: "CNY", total_balance: "88.80" }] } }) });
 	surge.route = url => url.replace("https://api.deepseek.com", up.url);
 	t.after(async () => {
@@ -280,8 +280,6 @@ test("余额：DeepSeek 打开页面就自动查一次，点「刷新」再查�
 		"打开后自动查余额",
 	);
 	assert.equal(panel.heroValue("余额"), "¥88.80");
-	assert.equal(panel.tiles()["余额"].value, "¥88.80");
-	assert.equal(panel.tiles()["余额"].note, "在上面可以刷新");
 	assert.equal(panel.heroValue("设置页账号名"), "deepseek-flash · ¥88.80");
 
 	panel.button("刷新").click();
@@ -945,9 +943,9 @@ test("换页：草稿不会丢，标题和高亮的标签跟着变；只画当�
 	panel.go("模型");
 	assert.equal(panel.page(), "模型");
 	assert.equal(panel.app.querySelector("h1").textContent, "模型");
-	assert.deepEqual(panel.titles(), ["对话模型", "联网搜索", "测试连接", "绘图"]);
+	assert.deepEqual(panel.titles(), ["对话模型", "联网搜索", "测试连接", "按功能选模型", "绘图"]);
 	assert.equal(panel.barCount(), "1 项未保存", "草稿还在");
-	assert.equal(panel.tabNames().length, 5);
+	assert.equal(panel.tabNames().length, 6);
 
 	panel.go("设置");
 	assert.equal(panel.input("通用", "最多等待（秒）").value, "90", "回来，填的内容还在");

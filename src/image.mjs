@@ -1,4 +1,5 @@
 import { secondsLeft } from "./budget.mjs";
+import { imageUsageFromBody, recordUsage } from "./usage.mjs";
 import { base64ToBytes, bytesToBase64, describeImage, randomHex } from "./bytes.mjs";
 import { IMAGE_HOST, IMAGE_PATH, USER_AGENT } from "./constants.mjs";
 import { headerOf } from "./headers.mjs";
@@ -195,7 +196,12 @@ async function requestImage(image, prompt, { timeout, policy, images = [] }) {
 	} catch (error) {
 		throw new UpstreamError(`连不上画图服务：${failureText(error)}`);
 	}
-	return parseImageResponse(response.status, typeof response.body === "string" ? response.body : "", headerOf(response.headers, "content-type"));
+	const body = typeof response.body === "string" ? response.body : "";
+	const result = parseImageResponse(response.status, body, headerOf(response.headers, "content-type"));
+	// 有 token 用量就按 token 算；没有的（如 Grok）按张算
+	const usage = imageUsageFromBody(body);
+	recordUsage({ provider: image.provider, model: image.model, usage, images: usage ? 0 : 1 });
+	return result;
 }
 
 /**

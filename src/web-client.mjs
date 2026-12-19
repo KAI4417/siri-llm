@@ -35,7 +35,17 @@ export function client(boot) {
 	let saving = false;
 	let toastTimer = 0;
 	/** 只属于界面的临时状态 */
-	const ui = { page: "overview", open: {}, promptMode: {}, modelMeta: { chat: null, image: null }, testText: "", testResult: null, testBusy: false, drawText: "", drawResult: null, drawBusy: false, balanceBusy: false, sheet: null };
+	const ui = { page: "overview", open: {}, promptMode: {}, modelMeta: { chat: null, image: null }, testText: "", testResult: null, testBusy: false, drawText: "", drawResult: null, drawBusy: false, balanceBusy: false, sheet: null, chats: null, chatsBusy: false, focusChat: "", featureTest: {}, featureBusy: {} };
+	// 「继续对话」带着 p=chats&c=<编号> 打开面板：直接到记录页，展开那一条
+	(() => {
+		const query = typeof location === "undefined" ? "" : location.search || "";
+		if (/[?&]p=chats(?:&|$)/.test(query)) ui.page = "chats";
+		const chat = /[?&]c=([0-9a-z]{1,24})(?:&|$)/.exec(query);
+		if (chat) {
+			ui.focusChat = chat[1];
+			ui.open["chat:" + chat[1]] = true;
+		}
+	})();
 
 	/** 要当成元素属性（而不是网页标签属性）来设置的几项，它们的当前值和用户的操作有关 */
 	const LIVE = new Set(["value", "disabled", "selected"]);
@@ -89,6 +99,7 @@ export function client(boot) {
 		alert: [["path", { d: "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" }], ["path", { d: "M12 9v4M12 17h.01" }]],
 		chevron: [["polyline", { points: "9 18 15 12 9 6" }]],
 		bolt: [["polygon", { points: "13 2 3 14 12 14 11 22 21 10 12 10 13 2" }]],
+		clock: [["circle", { cx: 12, cy: 12, r: 9 }], ["polyline", { points: "12 7 12 12 15.5 14" }]],
 	};
 
 	/** 画一个图标。size 是边长（像素） */
@@ -369,6 +380,9 @@ export function client(boot) {
 		const blank = item.relay ? "未填写（中转可以不填）" : item.custom ? "未填写（可以不填）" : "未填写";
 		const rows = item.missing ? [] : [staticRow("密钥", key ? "已填写" + (key.hint ? " " + key.hint : "") : blank, key || keyOptional(item) ? "" : "bad")];
 		if (status.balanceSupported) rows.push(row(label("余额"), h("span", { class: "value" }, ui.balanceBusy ? "查询中……" : status.balance || "查不到"), linkButton("刷新", refreshBalance)));
+		for (const [id, info] of Object.entries(view.featureModels || {})) {
+			if (info.custom) rows.push(staticRow(featureName(id), info.ok ? info.label + SEP + info.model : info.error, info.ok ? "" : "bad"));
+		}
 		rows.push(staticRow("设置页账号名", status.accountName));
 		rows.push(staticRow("绘图", config.image ? (config.image.ok ? config.image.label + SEP + config.image.model : config.image.error) : "未启用", config.image && !config.image.ok ? "bad" : ""));
 		if (status.test) rows.push(staticRow("最近测试", status.test, status.testOk ? "good" : "bad"));
@@ -394,10 +408,19 @@ export function client(boot) {
 				{ class: "stats" },
 				tile("成功率", rate === null ? "—" : rate + "%", stats.total ? "成功 " + stats.ok + " 次" + SEP + "失败 " + stats.fail + " 次" : "还没有请求", rate === null ? null : meter(rate, rate >= 90 ? "good" : rate >= 60 ? "warn" : "bad")),
 				tile("请求", String(stats.total), "原样交给千问 " + stats.passed + " 次"),
-				tile("余额", status.balance || "—", status.balanceSupported ? "在上面可以刷新" : "这家服务商查不了"),
+				tile("本月花费", view.cost.text || "—", costNote()),
 				tile("平均耗时", stats.average || "—", "最近成功的请求"),
 			),
 		);
+	};
+
+	/** 本月花费下面的小字：估算的依据，或者为什么还算不出来 */
+	const costNote = () => {
+		const cost = view.cost;
+		if (!cost.calls) return "本月还没有调用";
+		if (!cost.priced) return "价格表还没下载好";
+		if (!cost.text) return "汇率还没下载好";
+		return cost.missing.length ? cost.missing.length + " 个模型查不到价格，未计入" : "估算，赠金和联网费用不计";
 	};
 
 	const takeoverCard = () =>
@@ -669,6 +692,44 @@ export function client(boot) {
 			foot("会带上 Siri 对话的系统提示词。"),
 		);
 
+	/** 写作工具、视觉智能单独选的服务商和模型（留空就跟 Siri 对话用同一家、同一个模型） */
+	const FEATURE_MODELS = [
+		{ id: "compose", prefix: "Compose", note: "写东西可以用更强的模型，慢几秒也能接受。" },
+		{ id: "vision", prefix: "Vision", note: "要选能识图的模型。" },
+	];
+
+	const featureModelCard = () => {
+		const main = provider();
+		const rows = [];
+		for (const item of FEATURE_MODELS) {
+			const chosen = pickProvider(val, item.prefix + "Provider");
+			const target = chosen || main;
+			const fallbackModel = target.custom ? val(fieldName(target.cid, "Model")) : val(modelName(target)).trim() || target.model || "";
+			rows.push(h("div", { class: "row block" }, h("p", { class: "sublabel" }, featureName(item.id))));
+			rows.push(
+				selectRow({
+					title: "服务商",
+					name: item.prefix + "Provider",
+					options: providerOptions(item.prefix + "Provider", [{ value: "", label: "跟 Siri 对话同一家" }]),
+					after: () => renderOne("fmodel"),
+				}),
+			);
+			rows.push(textRow({ title: "模型", name: item.prefix + "Model", placeholder: fallbackModel || "必填", after: linkButton("选择", () => pickModel(item.id)) }));
+			// 换了一家、而那一家还没填密钥：直接在这里填（和那一家在「对话模型」里的密钥是同一把）
+			if (chosen && chosen.id !== main.id && !chosen.missing && !chosen.custom && !view.secrets[keyName(chosen)] && !val(keyName(chosen))) rows.push(secretRow(chosen.label + " 的密钥", chosen));
+			const result = ui.featureTest[item.id];
+			rows.push(actionRow(button({ text: "测试" + featureName(item.id) + "的模型", small: true, busy: ui.featureBusy[item.id], onclick: () => runFeatureTest(item.id) })));
+			if (ui.featureBusy[item.id]) rows.push(wait("正在等待模型回答，最多 50 秒。"));
+			else if (result) rows.push(testResultRow(result));
+		}
+		return group(
+			"按功能选模型",
+			rows,
+			"服务商留空，就和 Siri 对话用同一家；模型留空，就用那一家在上面填的模型。\n可以混用不同的服务商，比如 Siri 用 DeepSeek，写作工具用 Gemini。\n密钥用的是那一家自己的；单独选的模型，思考强度用自动。",
+			"写作工具、视觉智能可以单独用别的服务商或模型",
+		);
+	};
+
 	const imageCard = () => {
 		const item = imageProvider();
 		const chat = provider();
@@ -778,9 +839,9 @@ export function client(boot) {
 
 	/** 三份提示词：每一类请求一份 */
 	const PROMPTS = {
-		SystemPrompt: { title: "Siri 对话提示词", builtin: () => (val("ImageProvider") ? view.builtin.draw : view.builtin.plain), notes: "每次提问，手机上的当前时间会自动附在最后。" },
-		ComposePrompt: { title: "写作工具提示词", builtin: () => view.builtin.compose, notes: "给写作工具里的「撰写」用。\n输出格式的要求（正文加三条修改建议）会自动附在后面，不用写。\n每次请求，手机上的当前时间会自动附在最后。" },
-		VisionPrompt: { title: "视觉智能提示词", builtin: () => view.builtin.vision, notes: "给相机识图用，照片会连同提示词一起交给模型。\n每次请求，手机上的当前时间会自动附在最后。" },
+		SystemPrompt: { title: "Siri 对话提示词", builtin: () => (val("ImageProvider") ? view.builtin.draw : view.builtin.plain), notes: "每次提问，手机上的当前时间会自动附在最后。\n可以写 {model}、{provider}、{image_model}，会自动换成当前用的模型名、服务商和绘图模型。" },
+		ComposePrompt: { title: "写作工具提示词", builtin: () => view.builtin.compose, notes: "给写作工具里的「撰写」用。\n输出格式的要求（正文加三条修改建议）会自动附在后面，不用写。\n每次请求，手机上的当前时间会自动附在最后。\n可以写 {model}、{provider}、{image_model}，会自动换成当前用的模型名、服务商和绘图模型。" },
+		VisionPrompt: { title: "视觉智能提示词", builtin: () => view.builtin.vision, notes: "给相机识图用，照片会连同提示词一起交给模型。\n每次请求，手机上的当前时间会自动附在最后。\n可以写 {model}、{provider}、{image_model}，会自动换成当前用的模型名、服务商和绘图模型。" },
 	};
 
 	/** 一份提示词：折叠着只显示是「内置」还是「自定义」，点开才能看和改。选自定义时先带出内置内容，方便在它的基础上改 */
@@ -860,7 +921,66 @@ export function client(boot) {
 		);
 	};
 
+	// ---------- 记录页 ----------
+
+	const pad2 = number => String(number).padStart(2, "0");
+	const when = t => {
+		const date = new Date(t);
+		return date.getMonth() + 1 + "/" + date.getDate() + " " + pad2(date.getHours()) + ":" + pad2(date.getMinutes());
+	};
+	const firstLine = text => {
+		const line = String(text || "").trim().split("\n")[0];
+		return line.length > 60 ? line.slice(0, 60) + "……" : line;
+	};
+
+	/** 一条问答：收起时只显示功能、时间和问题的第一行；点开显示完整的问题和回答，可以复制 */
+	const chatRow = item => {
+		const key = "chat:" + item.id;
+		const open = Boolean(ui.open[key]);
+		const toggle = () => {
+			ui.open[key] = !open;
+			renderOne("chats");
+		};
+		const title = item.photo && !item.question ? "（照片）" : (item.photo ? "（照片）" : "") + firstLine(item.question) || "（没有文字）";
+		const head = h(
+			"button",
+			{ type: "button", class: "row log pick", "aria-expanded": open ? "true" : "false", onclick: toggle, "data-chat": item.id },
+			chip(FEATURE_ICON[item.feature] || "message", ""),
+			grow(h("p", { class: "l1" }, title), h("p", { class: "l2" }, [featureName(item.feature) + (item.kind === "image" ? SEP + "绘图" : ""), when(item.t), item.model].filter(Boolean).join(SEP))),
+			h("span", { class: "chev" }, icon("chevron", 16)),
+		);
+		if (!open) return head;
+		const answer = item.kind === "image" ? item.answer + "\n（图片只存在 Siri 的回答里，这里只记文字说明）" : item.answer;
+		return h(
+			"div",
+			{ class: "chat-open" },
+			head,
+			h("div", { class: "row block result good" }, h("div", { class: "meta" }, "问"), h("div", { class: "reply" }, (item.photo ? "［附了一张照片］\n" : "") + (item.question || "（没有文字）"))),
+			h("div", { class: "row block result good" }, h("div", { class: "meta" }, "答" + (item.label ? SEP + item.label + SEP + item.model : "")), h("div", { class: "reply" }, answer)),
+			actionRow(
+				button({ text: "复制回答", small: true, onclick: () => copyText(item.answer) }),
+				button({ text: "复制问答", small: true, onclick: () => copyText("问：" + item.question + "\n\n答：" + item.answer) }),
+				item.site ? h("a", { class: "btn small", href: item.site, target: "_blank", rel: "noopener noreferrer" }, "打开 " + (item.label || "服务商") + " 网页") : null,
+			),
+		);
+	};
+
+	const chatsCard = () => {
+		if (ui.chats === null) {
+			if (!ui.chatsBusy) loadChats();
+			return card({ title: "对话记录" }, wait("正在读取……"));
+		}
+		const items = ui.chats;
+		return card(
+			{ title: "对话记录", hint: items.length ? "最近 " + items.length + " 条，存在你的手机里" : "", action: items.length ? linkButton("清空", clearChatList) : null },
+			items.length ? list(items.map(chatRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有记录"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，完整的问题和回答会记在这里。")),
+			foot("只记成功的问答，最多 " + 50 + " 条，不发给任何外部服务。\n在 Siri 的回答里点「继续对话」，会直接打开对应的那一条。\n复制之后，可以贴到别的地方接着修改。"),
+		);
+	};
+
 	// ---------- 设置页 ----------
+
+	const CURRENCY_NAMES = { CNY: "人民币", USD: "美元", GBP: "英镑", EUR: "欧元", HKD: "港币", TWD: "新台币", JPY: "日元", SGD: "新加坡元", AUD: "澳元", CAD: "加元", KRW: "韩元" };
 
 	const generalCard = () => {
 		const levels = [
@@ -876,12 +996,13 @@ export function client(boot) {
 			textRow({ title: "回答长度上限", name: "MaxTokens", placeholder: "不限制", numeric: true }),
 			textRow({ title: "请求策略", name: "Policy", placeholder: "自动" }),
 			textRow({ title: "账号名", name: "AccountText", placeholder: "{model} · {balance}" }),
+			selectRow({ title: "花费货币", name: "Currency", options: view.currencies.map(code => ({ value: code, label: CURRENCY_NAMES[code] ? CURRENCY_NAMES[code] + "（" + code + "）" : code })), fallback: "CNY", after: () => {} }),
 			selectRow({ title: "日志等级", name: "LogLevel", options: levels, fallback: "WARN", after: () => {} }),
 		];
 		return group(
 			"通用",
 			rows,
-			"最多等待：要等模型写完才会显示，范围 " + view.limits.timeout.min + " 到 " + view.limits.timeout.max + "。\n请求策略：连不上时，填你的代理策略组名称。\n账号名：显示在 iOS 设置里千问的账号处。可以用 {provider} 服务商、{model} 模型名、{balance} 余额，用「 · 」隔开；某一段是空的就不显示。",
+			"最多等待：要等模型写完才会显示，范围 " + view.limits.timeout.min + " 到 " + view.limits.timeout.max + "。\n请求策略：连不上时，填你的代理策略组名称。\n账号名：显示在 iOS 设置里千问的账号处。可以用 {provider} 服务商、{model} 模型名、{balance} 余额、{cost} 本月花费，用「 · 」隔开；某一段是空的就不显示。\n花费货币：概览里「本月花费」用哪种货币显示，按公开价格和当天汇率估算。",
 		);
 	};
 
@@ -932,13 +1053,14 @@ export function client(boot) {
 	/** 页面 → 里面的卡片（id 就是 renderOne 用的名字） */
 	const PAGES = [
 		{ id: "overview", label: "概览", glyph: "home", cards: ["hero", "stats", "takeover", "history"] },
-		{ id: "models", label: "模型", glyph: "cpu", cards: ["model", "search", "test", "image"] },
+		{ id: "models", label: "模型", glyph: "cpu", cards: ["model", "search", "test", "fmodel", "image"] },
 		{ id: "prompts", label: "提示词", glyph: "text", cards: ["prompt:SystemPrompt", "prompt:ComposePrompt", "prompt:VisionPrompt"] },
 		{ id: "features", label: "接管", glyph: "toggle", cards: ["intro", "feature:vision", "feature:compose", "feature:chat", "feature:account"] },
+		{ id: "chats", label: "记录", glyph: "clock", cards: ["chats"] },
 		{ id: "settings", label: "设置", glyph: "sliders", cards: ["look", "general", "maintenance", "about"] },
 	];
 
-	const BUILDERS = { hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, search: searchCard, test: testCard, image: imageCard, intro: introCard, look: lookCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
+	const BUILDERS = { hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, search: searchCard, test: testCard, image: imageCard, fmodel: featureModelCard, chats: chatsCard, intro: introCard, look: lookCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
 
 	/** 按 id 生成一张卡片 */
 	const build = id => {
@@ -1075,6 +1197,7 @@ export function client(boot) {
 		syncBar();
 		toast("已保存");
 		refreshBalance();
+		if (view.cost && view.cost.stale) refreshCost();
 	}
 
 	function discard() {
@@ -1111,6 +1234,64 @@ export function client(boot) {
 		if (view) {
 			renderOne("hero");
 			renderOne("stats");
+		}
+	}
+
+	/** 更新价格表和汇率（有缓存），再刷新「本月花费」 */
+	async function refreshCost() {
+		const result = await api("cost");
+		if (!result.ok || !view) return;
+		view.cost = result.cost;
+		if (result.accountName) view.status.accountName = result.accountName;
+		renderOne("stats");
+		renderOne("hero");
+	}
+
+	async function runFeatureTest(id) {
+		ui.featureBusy[id] = true;
+		ui.featureTest[id] = null;
+		renderOne("fmodel");
+		ui.featureTest[id] = await api("test", { values: draft, target: id });
+		ui.featureBusy[id] = false;
+		renderOne("fmodel");
+	}
+
+	async function loadChats() {
+		ui.chatsBusy = true;
+		const result = await api("chats");
+		ui.chatsBusy = false;
+		ui.chats = result.ok ? result.chats : [];
+		if (!result.ok) toast(result.error, "bad");
+		renderOne("chats");
+		// 从「继续对话」进来：滚到那一条
+		if (ui.focusChat) {
+			const target = document.querySelector?.('[data-chat="' + ui.focusChat + '"]');
+			ui.focusChat = "";
+			if (target && target.scrollIntoView) target.scrollIntoView({ block: "start" });
+		}
+	}
+
+	async function clearChatList() {
+		if (!(await ask("清空记录", "删掉手机里保存的全部对话记录？", { confirm: "清空", danger: true }))) return;
+		const result = await api("clear-chats");
+		if (!result.ok) return toast(result.error, "bad");
+		ui.chats = [];
+		renderOne("chats");
+		toast("已清空");
+	}
+
+	/** 复制到剪贴板；浏览器不让用剪贴板接口时，退回选中文字再复制 */
+	async function copyText(text) {
+		try {
+			await navigator.clipboard.writeText(text);
+			return toast("已复制");
+		} catch {
+			const area = h("textarea", { value: text, readonly: true });
+			layer.append(area);
+			area.select();
+			const done = document.execCommand && document.execCommand("copy");
+			area.remove();
+			toast(done ? "已复制" : "复制失败，请长按文字手动复制", done ? "" : "bad");
 		}
 	}
 
@@ -1188,7 +1369,8 @@ export function client(boot) {
 	 * 选对话模型时，名字看起来不是对话的（嵌入、语音、画图……）默认藏起来，列表最后有一行可以展开。
 	 */
 	async function pickModel(target) {
-		const name = target === "image" ? "ImageModel" : modelName(provider());
+		const name = { image: "ImageModel", compose: "ComposeModel", vision: "VisionModel" }[target] || modelName(provider());
+		const cardId = target === "image" ? "image" : target === "chat" ? "model" : "fmodel";
 		const key = modelMetaKey(target);
 		const sheet = { target, query: "", models: [], hidden: [], showAll: false };
 		ui.sheet = sheet;
@@ -1223,7 +1405,7 @@ export function client(boot) {
 								onclick: () => {
 									edit(name, id);
 									closeSheet();
-									renderOne(target === "image" ? "image" : "model");
+									renderOne(cardId);
 								},
 							},
 							id,
@@ -1258,7 +1440,7 @@ export function client(boot) {
 		sheet.models = result.models;
 		sheet.hidden = result.hidden || [];
 		ui.modelMeta[target] = { key, meta: result.meta || {} };
-		renderOne(target === "image" ? "image" : "model");
+		renderOne(cardId);
 		body.replaceChildren(search, items);
 		fill();
 	}
@@ -1331,5 +1513,6 @@ export function client(boot) {
 		renderAll();
 		syncBar();
 		refreshBalance();
+		if (view.cost && view.cost.stale) refreshCost();
 	})();
 }

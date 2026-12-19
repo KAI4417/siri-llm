@@ -2,6 +2,7 @@ import { IMAGE_PROVIDERS, TIMEOUT, normalizeRelayURL } from "./config.mjs";
 import { FORMATS, MAX_CUSTOM, TOKEN_FIELDS, VISION_MODES, isCustomId, parseBody, parseCustomName, parseHeaders, parseProviderId } from "./custom.mjs";
 import { FEATURES } from "./features.mjs";
 import { PROVIDERS, resolveProviderName } from "./providers.mjs";
+import { CURRENCIES } from "./usage.mjs";
 
 /**
  * 设置面板提交的值的校验规则。每一项设置（名字和模块参数一一对应）有一条规则：
@@ -128,6 +129,12 @@ const RULES = {
 		return unique.length > MAX_CUSTOM ? fail(`最多添加 ${MAX_CUSTOM} 个自定义服务商。`) : ok(unique.join(","));
 	},
 	ImageModel: model("绘图的模型名称"),
+	ComposeModel: model("写作工具的模型名称"),
+	VisionModel: model("视觉智能的模型名称"),
+	Currency: raw => {
+		const code = raw.trim().toUpperCase();
+		return !code || CURRENCIES.includes(code) ? ok(code) : fail(`货币只能选：${CURRENCIES.join("、")}。`);
+	},
 	ThinkingLevel: thinkingLevel("对话思考强度"),
 	ImageThinkingLevel: thinkingLevel("绘图思考强度"),
 	SystemPrompt: raw => {
@@ -146,6 +153,9 @@ const RULES = {
 		return !level || LOG_LEVELS.includes(level) ? ok(level) : fail(`日志等级只能选：${LOG_LEVELS.join("、")}。`);
 	},
 };
+// 写作工具、视觉智能单独选的服务商：和对话的服务商一样（留空表示跟对话用同一家）
+RULES.ComposeProvider = RULES.Provider;
+RULES.VisionProvider = RULES.Provider;
 // 创作提示词和系统提示词一样：保留换行和引号，限制长度；说明里的名字换成自己的
 RULES.ComposePrompt = raw => {
 	const out = RULES.SystemPrompt(raw);

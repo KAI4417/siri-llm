@@ -49,7 +49,8 @@ test("打包文件：五个脚本，不依赖 Node（没有 require / import / p
 		assert.ok(!/^\s*(import|export)\s/m.test(text), `${name} 不应有 ES 模块语句`);
 		assert.ok(!text.includes("node-fetch") && !text.includes("fetch-cookie"), `${name} 不应带进 Node 专用依赖`);
 		assert.ok(!/[^\x00-\x7f]/.test(text), `${name} 应该只含 ASCII（中文被转义），避免编码问题`);
-		assert.ok(text.length < 200_000, `${name} 太大：${text.length}`);
+		// 设置面板加了对话记录、按功能选模型和花费估算，上限放宽到 260 KB
+		assert.ok(text.length < 260_000, `${name} 太大：${text.length}`);
 	}
 });
 
@@ -234,7 +235,7 @@ test("设置面板（打包后）：入口直接跳到面板页；页面脚本�
 		return { status: done.response.status, json: async () => JSON.parse(done.response.body) };
 	};
 	const panel = await openPanel({ args, runner: env => runPage(script, env), transport });
-	assert.deepEqual(panel.tabNames(), ["概览", "模型", "提示词", "接管", "设置"]);
+	assert.deepEqual(panel.tabNames(), ["概览", "模型", "提示词", "接管", "记录", "设置"]);
 	assert.deepEqual(panel.titles(), ["数据", "接管状态", "最近请求"]);
 	assert.ok(panel.calls.every(call => call.headers["X-Siri-Token"] === token), "页面脚本用的是入口跳转地址里的令牌");
 	assert.equal(panel.input("对话模型", "密钥").attrs.placeholder, "已填写 bund…-key");

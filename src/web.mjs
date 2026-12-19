@@ -21,7 +21,12 @@ export function route(url) {
 	const match = /^https:\/\/[^/?#]+(\/[^?#]*)(?:\?([^#]*))?/.exec(url);
 	if (!match) return { kind: "missing" };
 	const [, path, query = ""] = match;
-	if (path === ENTRY_PATH) return { kind: "entry" };
+	if (path === ENTRY_PATH) {
+		// 「继续对话」带着 go=chats&c=<编号> 进来：跳到面板的记录页并定位到这一条
+		const go = /(?:^|&)go=(chats)(?:&|$)/.exec(query)?.[1];
+		const chat = /(?:^|&)c=([0-9a-z]{1,24})(?:&|$)/.exec(query)?.[1];
+		return { kind: "entry", ...(go && { page: go }), ...(go && chat && { chat }) };
+	}
 	if (path === PANEL_PATH) return { kind: "page", token: /(?:^|&)t=([0-9a-f]+)(?:&|$)/.exec(query)?.[1] ?? "" };
 	if (path.startsWith(`${PANEL_PATH}api/`)) return { kind: "api", action: path.slice(PANEL_PATH.length + 4) };
 	return { kind: "missing" };
@@ -34,8 +39,8 @@ const json = (status, data) => respond(status, { "Content-Type": "application/js
 const newNonce = () => randomToken(16);
 
 // 在 iOS 设置里点「反馈与申诉」：直接跳到带令牌的面板地址（不缓存，旧令牌不会被浏览器记住）
-function entry() {
-	const url = `https://${OAUTH_HOST}${PANEL_PATH}?t=${issueToken()}`;
+function entry({ page, chat } = {}) {
+	const url = `https://${OAUTH_HOST}${PANEL_PATH}?t=${issueToken()}${page ? `&p=${page}` : ""}${chat ? `&c=${chat}` : ""}`;
 	log.info("已跳转到设置面板");
 	return respond(302, { Location: url, "Cache-Control": "no-store" }, "");
 }
@@ -86,7 +91,7 @@ export async function run() {
 		const request = globalThis.$request ?? {};
 		target = route(request.url ?? "");
 		log.debug(`设置面板请求：${request.method} ${target.kind}`);
-		if (target.kind === "entry") return complete(entry());
+		if (target.kind === "entry") return complete(entry(target));
 		if (target.kind === "page") return complete(panel(target.token));
 		if (target.kind === "api") return complete(await api(request, target.action));
 		complete(respond(404, { "Content-Type": "text/plain; charset=utf-8" }, "Not Found"));
