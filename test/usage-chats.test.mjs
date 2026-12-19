@@ -180,6 +180,18 @@ test("面板「记录」页：列出记录，点开看完整问答，可以复�
 	const replies = panel.app.findAll(element => element.hasClass("reply")).map(element => element.textContent);
 	assert.deepEqual(replies, ["写个请假条\n明天", "老板：我想请假。"]);
 	assert.equal(panel.hasButton("复制回答"), true);
+
+	// 面板开着的时候又用了一次写作工具：换页回来、或点「刷新」都能看到
+	recordChat({ feature: "compose", label: "Grok", model: "grok-4.7", question: "再写一封", answer: "好的稿子" });
+	panel.go("概览");
+	panel.go("记录");
+	await panel.settle();
+	const fresh = () => panel.app.findAll(element => element.tagName === "BUTTON" && element.hasClass("log")).map(row => row.querySelector(".l1").textContent);
+	assert.deepEqual(fresh(), ["再写一封", "你好", "写个请假条"]);
+	recordChat({ feature: "vision", label: "Grok", model: "grok-4.7", question: "", answer: "一只猫", photo: true });
+	panel.app.findAll(element => element.tagName === "BUTTON" && element.textContent === "刷新")[0].click();
+	await panel.settle();
+	assert.equal(fresh()[0], "（照片）");
 	assert.ok(panel.app.findAll(element => element.tagName === "A" && element.getAttribute("href") === "https://grok.com").length, "有服务商网页的链接");
 });
 

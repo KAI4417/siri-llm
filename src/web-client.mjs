@@ -977,8 +977,9 @@ export function client(boot) {
 		}
 		const items = ui.chats;
 		return card(
-			{ title: "对话记录", hint: items.length ? "最近 " + items.length + " 条，存在你的手机里" : "", action: items.length ? linkButton("清空", clearChatList) : null },
+			{ title: "对话记录", hint: items.length ? "最近 " + items.length + " 条，存在你的手机里" : "", action: linkButton(ui.chatsBusy ? "读取中……" : "刷新", () => loadChats()) },
 			items.length ? list(items.map(chatRow)) : h("div", { class: "empty" }, h("p", { class: "t" }, "还没有记录"), h("p", {}, "用 Siri、写作工具或视觉智能问一次，完整的问题和回答会记在这里。")),
+			items.length ? list([actionRow(button({ text: "清空记录", small: true, danger: true, onclick: clearChatList }))]) : null,
 			foot("只记成功的问答，最多 " + 50 + " 条，不发给任何外部服务。\n在 Siri 的回答里点「继续对话」，会直接打开对应的那一条。\n复制之后，可以贴到别的地方接着修改。"),
 		);
 	};
@@ -1142,6 +1143,8 @@ export function client(boot) {
 		ui.page = id;
 		renderChrome();
 		renderPage();
+		// 每次进「记录」页都重新读一次：面板开着的时候用过 Siri 或写作工具，新的记录也能看到
+		if (id === "chats" && ui.chats !== null && !ui.chatsBusy) loadChats();
 		if (typeof window !== "undefined") window.scrollTo(0, 0);
 	}
 
@@ -1262,7 +1265,9 @@ export function client(boot) {
 	}
 
 	async function loadChats() {
+		if (ui.chatsBusy) return;
 		ui.chatsBusy = true;
+		if (ui.chats !== null) renderOne("chats");
 		const result = await api("chats");
 		ui.chatsBusy = false;
 		ui.chats = result.ok ? result.chats : [];
@@ -1519,5 +1524,13 @@ export function client(boot) {
 		syncBar();
 		refreshBalance();
 		if (view.cost && view.cost.stale) refreshCost();
+		// 从 Siri、写作工具切回浏览器时，刷新运行状态和记录（面板常常一直开在后台）
+		if (typeof document.addEventListener === "function") {
+			document.addEventListener("visibilitychange", () => {
+				if (document.visibilityState !== "visible" || !view) return;
+				reloadStatus();
+				if (ui.page === "chats") loadChats();
+			});
+		}
 	})();
 }
