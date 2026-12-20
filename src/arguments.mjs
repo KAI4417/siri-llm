@@ -41,6 +41,8 @@ export const ARGUMENTS = [
 	{ name: "VisionProvider", value: "", desc: ["[视觉智能] 单独用哪一家", "留空和 Siri 对话用同一家。", "要选能识图的模型。"] },
 	{ name: "VisionModel", value: "", desc: ["[视觉智能] 单独用的模型名称", "留空用那一家上面填的模型。"] },
 	{ name: "VisionThinkingLevel", value: "", desc: ["[视觉智能] 单独的思考强度", "留空：模型和对话一样时沿用对话的思考强度，换了模型就按内置自动策略。"] },
+	{ name: "FallbackProvider", value: "", desc: ["[备用] 主模型连不上时改用哪一家", "留空不用备用。比如在中国大陆连不上 Gemini 时，自动改用 deepseek。", "密钥用上面对应那一家的。"] },
+	{ name: "FallbackModel", value: "", desc: ["[备用] 备用模型名称", "留空用那一家上面填的模型。"] },
 	{ name: "ThinkingLevel", value: "", desc: ["[对话] 思考强度", "留空按内置自动策略；支持模型对应的档位（如 minimal / low / medium / high / xhigh / max / none / off）或自定义值。"] },
 	{ name: "WebSearch", value: "0", options: ON_OFF, desc: ["[联网] 联网搜索", "    ├ 1: Siri 对话和视觉智能先上网搜索再回答并附来源卡片", "    └ 0: 不联网（默认）", "支持内置 Grok / Claude / ChatGPT / Gemini / DeepSeek（deepseek-flash），以及 Responses / Claude 格式的中转与自定义服务商。"] },
 	{

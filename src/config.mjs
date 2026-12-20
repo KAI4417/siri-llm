@@ -236,6 +236,7 @@ export const FEATURE_MODEL_PREFIX = { compose: "Compose", vision: "Vision" };
  * @returns {Record<string, string>} 这个功能用的参数（没有单独设置时就是 args 本身）
  */
 export function featureArgs(args, feature) {
+	if (feature === "fallback") return fallbackArgs(args) ?? args;
 	const prefix = FEATURE_MODEL_PREFIX[feature];
 	if (!prefix) return args;
 	const raw = String(args[`${prefix}Provider`] ?? "").trim();
@@ -253,6 +254,31 @@ export function featureArgs(args, feature) {
 	}
 	if (level) out.ThinkingLevel = level;
 	else if (name !== main || model) out.ThinkingLevel = "";
+	return out;
+}
+
+/** 按功能单独选的服务商、模型、思考强度：用备用模型时都不用（备用就是一家、一个模型） */
+const FEATURE_FIELDS = Object.values(FEATURE_MODEL_PREFIX).flatMap(prefix => ["Provider", "Model", "ThinkingLevel"].map(field => `${prefix}${field}`));
+
+/**
+ * 备用模型的参数（FallbackProvider / FallbackModel）：主模型连不上时（比如在中国大陆连不上 Gemini）改用它。
+ * 思考强度用自动；画图服务商和主模型是同一家时也一起停用（多半同样连不上）。
+ * @param {Record<string, string>} args 参数
+ * @returns {Record<string, string>|null} 备用模型的参数；没设置时为 null
+ */
+export function fallbackArgs(args) {
+	const raw = String(args.FallbackProvider ?? "").trim();
+	if (!raw) return null;
+	const name = resolveProviderName(raw);
+	const main = resolveProviderName(args.Provider || DEFAULT_PROVIDER);
+	const out = { ...args, Provider: name || raw, ThinkingLevel: "", ...Object.fromEntries(FEATURE_FIELDS.map(field => [field, ""])) };
+	if (!name) return out;
+	const model = String(args.FallbackModel ?? "").trim();
+	if (model) {
+		const customId = parseProviderId(name);
+		out[customId ? customName(customId, "Model") : `${PROVIDERS[name].arg}Model`] = model;
+	}
+	if (main && resolveProviderName(String(args.ImageProvider ?? "").trim()) === main) out.ImageProvider = "";
 	return out;
 }
 

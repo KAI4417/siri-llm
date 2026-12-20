@@ -468,7 +468,7 @@ export function client(boot) {
 	/** 模型能力来自当前服务商的接口，不能沿用其他服务商或中转地址的结果。 */
 	const modelMetaKey = target => {
 		const feature = FEATURE_MODELS.find(entry => entry.id === target);
-		const item = target === "image" ? imageProvider() : (feature && pickProvider(val, feature.prefix + "Provider")) || provider();
+		const item = target === "image" ? imageProvider() : target === "fallback" ? pickProvider(val, "FallbackProvider") || provider() : (feature && pickProvider(val, feature.prefix + "Provider")) || provider();
 		const url = item?.relay ? val("RelayURL") : item?.custom ? val(fieldName(item.cid, "URL")) : "";
 		const format = target !== "image" ? (item?.relay ? val("RelayFormat") : item?.format) : "";
 		return JSON.stringify([item?.id, url, format]);
@@ -731,6 +731,29 @@ export function client(boot) {
 			rows,
 			"服务商留空，就和 Siri 对话用同一家；模型留空，就用那一家在上面填的模型。\n可以混用不同的服务商，比如 Siri 用 DeepSeek，写作工具用 Gemini；也可以都用同一个模型、只把思考强度设得不一样。\n思考强度选「自动」：模型和对话一样时沿用对话的，换了模型就按内置策略。\n密钥用的是那一家自己的。",
 			"写作工具、视觉智能可以单独选服务商、模型和思考强度",
+		);
+	};
+
+	/** 备用模型：主模型连不上（比如在中国大陆连不上 Gemini）时自动改用它 */
+	const fallbackCard = () => {
+		const main = provider();
+		const chosen = pickProvider(val, "FallbackProvider");
+		const rows = [
+			selectRow({ title: "服务商", name: "FallbackProvider", options: providerOptions("FallbackProvider", [{ value: "", label: "不用备用" }]), after: () => renderOne("fallback") }),
+		];
+		if (chosen) {
+			const fallbackModel = chosen.custom ? val(fieldName(chosen.cid, "Model")) : val(modelName(chosen)).trim() || chosen.model || "";
+			rows.push(textRow({ title: "模型", name: "FallbackModel", placeholder: fallbackModel || "必填", after: linkButton("选择", () => pickModel("fallback")) }));
+			if (chosen.id !== main.id && !chosen.missing && !chosen.custom && !view.secrets[keyName(chosen)] && !val(keyName(chosen))) rows.push(secretRow(chosen.label + " 的密钥", chosen));
+			rows.push(actionRow(button({ text: "测试备用模型", small: true, busy: ui.featureBusy.fallback, onclick: () => runFeatureTest("fallback", "fallback") })));
+			if (ui.featureBusy.fallback) rows.push(wait("正在等待模型回答，最多 50 秒。"));
+			else if (ui.featureTest.fallback) rows.push(testResultRow(ui.featureTest.fallback));
+		}
+		return group(
+			"备用模型",
+			rows,
+			"主模型连不上时（比如在中国大陆连不上 Gemini），Siri 对话、写作工具、视觉智能自动改用这里的模型，不用手动切换。\n先花最多 3 秒探一下主模型的地址：连不上就直接用备用，接下来 10 分钟都用备用；连得上就照常用主模型，30 分钟后再探。\n主模型回答超时、或者说所在地区不支持，这一次也会改用备用。\n画图和主模型是同一家时，用备用的时候不画图。",
+			"连不上主模型时自动改用，比如在中国大陆用 DeepSeek",
 		);
 	};
 
@@ -1058,14 +1081,14 @@ export function client(boot) {
 	/** 页面 → 里面的卡片（id 就是 renderOne 用的名字） */
 	const PAGES = [
 		{ id: "overview", label: "概览", glyph: "home", cards: ["hero", "stats", "takeover", "history"] },
-		{ id: "models", label: "模型", glyph: "cpu", cards: ["model", "search", "test", "fmodel", "image"] },
+		{ id: "models", label: "模型", glyph: "cpu", cards: ["model", "search", "test", "fmodel", "fallback", "image"] },
 		{ id: "prompts", label: "提示词", glyph: "text", cards: ["prompt:SystemPrompt", "prompt:ComposePrompt", "prompt:VisionPrompt"] },
 		{ id: "features", label: "接管", glyph: "toggle", cards: ["intro", "feature:vision", "feature:compose", "feature:chat", "feature:account"] },
 		{ id: "chats", label: "记录", glyph: "clock", cards: ["chats"] },
 		{ id: "settings", label: "设置", glyph: "sliders", cards: ["look", "general", "maintenance", "about"] },
 	];
 
-	const BUILDERS = { hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, search: searchCard, test: testCard, image: imageCard, fmodel: featureModelCard, chats: chatsCard, intro: introCard, look: lookCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
+	const BUILDERS = { hero: heroCard, stats: statsCard, takeover: takeoverCard, history: historyCard, model: modelCard, search: searchCard, test: testCard, image: imageCard, fmodel: featureModelCard, fallback: fallbackCard, chats: chatsCard, intro: introCard, look: lookCard, general: generalCard, maintenance: maintenanceCard, about: aboutCard };
 
 	/** 按 id 生成一张卡片 */
 	const build = id => {
@@ -1254,13 +1277,13 @@ export function client(boot) {
 		renderOne("hero");
 	}
 
-	async function runFeatureTest(id) {
+	async function runFeatureTest(id, cardId = "fmodel") {
 		ui.featureBusy[id] = true;
 		ui.featureTest[id] = null;
-		renderOne("fmodel");
+		renderOne(cardId);
 		ui.featureTest[id] = await api("test", { values: draft, target: id });
 		ui.featureBusy[id] = false;
-		renderOne("fmodel");
+		renderOne(cardId);
 	}
 
 	async function loadChats() {
@@ -1378,8 +1401,8 @@ export function client(boot) {
 	 * 选对话模型时，名字看起来不是对话的（嵌入、语音、画图……）默认藏起来，列表最后有一行可以展开。
 	 */
 	async function pickModel(target) {
-		const name = { image: "ImageModel", compose: "ComposeModel", vision: "VisionModel" }[target] || modelName(provider());
-		const cardId = target === "image" ? "image" : target === "chat" ? "model" : "fmodel";
+		const name = { image: "ImageModel", compose: "ComposeModel", vision: "VisionModel", fallback: "FallbackModel" }[target] || modelName(provider());
+		const cardId = target === "image" ? "image" : target === "chat" ? "model" : target === "fallback" ? "fallback" : "fmodel";
 		const key = modelMetaKey(target);
 		const sheet = { target, query: "", models: [], hidden: [], showAll: false };
 		ui.sheet = sheet;

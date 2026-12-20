@@ -131,6 +131,7 @@ const RULES = {
 	ImageModel: model("绘图的模型名称"),
 	ComposeModel: model("写作工具的模型名称"),
 	VisionModel: model("视觉智能的模型名称"),
+	FallbackModel: model("备用模型名称"),
 	Currency: raw => {
 		const code = raw.trim().toUpperCase();
 		return !code || CURRENCIES.includes(code) ? ok(code) : fail(`货币只能选：${CURRENCIES.join("、")}。`);
@@ -157,6 +158,7 @@ const RULES = {
 };
 // 写作工具、视觉智能单独选的服务商：和对话的服务商一样（留空表示跟对话用同一家）
 RULES.ComposeProvider = RULES.Provider;
+RULES.FallbackProvider = RULES.Provider;
 RULES.VisionProvider = RULES.Provider;
 // 创作提示词和系统提示词一样：保留换行和引号，限制长度；说明里的名字换成自己的
 RULES.ComposePrompt = raw => {

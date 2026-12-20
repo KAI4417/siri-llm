@@ -1,7 +1,7 @@
 import { secondsLeft } from "./budget.mjs";
 import { recordChat } from "./chats.mjs";
 import { BLANK_REFINEMENTS, composeSystem, splitCompose } from "./compose.mjs";
-import { defaultSystemPrompt, featureArgs, resolveConfig } from "./config.mjs";
+import { defaultSystemPrompt, fallbackArgs, featureArgs, resolveConfig } from "./config.mjs";
 import { ENTRY_PATH, OAUTH_HOST } from "./constants.mjs";
 import { FEATURE_NAMES, identifyFeature, isEnabled } from "./features.mjs";
 import { headerOf } from "./headers.mjs";
@@ -10,6 +10,7 @@ import { imageTasks, isImageQuery, pendingText, runImageTask } from "./image-tas
 import { callModel, imageRejected, toolsRejected } from "./llm.mjs";
 import { complete, log, setLogLevel } from "./log.mjs";
 import { notify } from "./notify.mjs";
+import { markDown, reachable, unreachable } from "./reach.mjs";
 import { APP, FIX_HINT, PARAMS } from "./platform.mjs";
 import { recallConversation, rememberConversation } from "./session.mjs";
 import { loadArgs } from "./settings.mjs";
@@ -38,10 +39,33 @@ const hasPhoto = messages => Boolean(messages.findLast(message => message.role =
 const MIN_SECONDS = 5;
 
 const reasonOf = error => error?.message ?? String(error);
+
+/** 主模型最多用掉的时间之外，给备用模型留多少秒（不超过总时间的四成） */
+const BACKUP_RESERVE = 25;
+const withReserve = cfg => ({ ...cfg, timeout: cfg.timeout - Math.min(BACKUP_RESERVE, Math.floor(cfg.timeout * 0.4)) });
+
+/**
+ * 备用模型的配置：没设置、没配好、或者和主模型一模一样时为 null。
+ * @param {Record<string, string>} args 参数
+ * @param {object} primary 主模型的配置（resolveConfig 的成功结果）
+ * @returns {object|null} 备用模型的配置
+ */
+function backupConfig(args, primary) {
+	const fallback = fallbackArgs(args);
+	if (!fallback) return null;
+	const cfg = resolveConfig(fallback);
+	if (!cfg.ok) {
+		log.warn(`备用模型没配好，不用它：${cfg.error}`);
+		return null;
+	}
+	return cfg.provider === primary.provider && cfg.model === primary.model ? null : cfg;
+}
 /** 把几行字拼成一段，空的行去掉 */
 const lines = (...parts) => parts.filter(Boolean).join("\n");
 /** 请求失败时显示给用户的回答（显示在 Siri 的回答里，或写作工具的正文里）。hint 是原因后面补充的一行建议 */
 const failure = (cfg, reason, hint = "") => ({ ok: false, kind: "text", text: lines("请求失败", `服务商：${cfg.label} · ${cfg.model}`, `原因：${reason}`, hint), error: reason });
+/** 请求模型出错时的结果；顺便标出是不是「连不上」，好换备用模型 */
+const failed = (cfg, error, hint = "") => ({ ...failure(cfg, reasonOf(error), hint), unreachable: unreachable(error) });
 /** 服务商说图片有问题时，提醒用户这个模型可能不能识图 */
 const imageHint = error => (imageRejected(error) ? "提示：这个模型可能不能识图，请换一个能识图的模型。" : "");
 /** 日志里怎么称呼这一类请求 */
@@ -153,7 +177,7 @@ async function compose(cfg, messages, started) {
 		const { body, refinements } = splitCompose(reply.text);
 		return body ? { ok: true, kind: "text", text: body, refinements } : { ...failure(cfg, "模型没有返回内容。"), refinements: BLANK_REFINEMENTS };
 	} catch (error) {
-		return { ...failure(cfg, reasonOf(error)), refinements: BLANK_REFINEMENTS };
+		return { ...failed(cfg, error), refinements: BLANK_REFINEMENTS };
 	}
 }
 
@@ -172,7 +196,7 @@ async function see(cfg, messages, started) {
 		const text = reply.text.trim();
 		return text ? { ok: true, kind: "text", text, ...(reply.annotations && { annotations: reply.annotations }) } : failure(cfg, "模型没有返回内容。");
 	} catch (error) {
-		return failure(cfg, reasonOf(error), imageHint(error));
+		return failed(cfg, error, imageHint(error));
 	}
 }
 
@@ -222,7 +246,7 @@ async function converse(cfg, messages, started) {
 	try {
 		reply = await askModel(cfg, input, { tools, serverTools, system }, left);
 	} catch (error) {
-		return failure(cfg, reasonOf(error), imageHint(error));
+		return failed(cfg, error, imageHint(error));
 	}
 	const drawCall = reply.toolCalls.find(item => item.name === IMAGE_TOOL.name);
 	if (drawCall) return drawImage(cfg, messages, drawCall, reply.text, left);
@@ -232,7 +256,7 @@ async function converse(cfg, messages, started) {
 		try {
 			reply = await askModel(cfg, input, { serverTools: cfg.serverTools, system: isDefaultDrawPrompt ? defaultSystemPrompt(false) : undefined }, left);
 		} catch (error) {
-			return failure(cfg, reasonOf(error), imageHint(error));
+			return failed(cfg, error, imageHint(error));
 		}
 	}
 	const text = reply.text.trim();
@@ -298,9 +322,20 @@ export async function run() {
 			return finish({});
 		}
 		const { session, messages } = openSession(globalThis.$request?.url, request.messages);
-		const cfg = resolveConfig(featureArgs(args, feature));
+		const primary = resolveConfig(featureArgs(args, feature));
+		const backup = primary.ok ? backupConfig(args, primary) : null;
 		const started = Date.now();
-		const outcome = cfg.ok ? await (mode === "compose" ? compose : feature === "vision" ? see : converse)(cfg, messages, started) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
+		const handle = target => (mode === "compose" ? compose : feature === "vision" ? see : converse)(target, messages, started);
+		// 设置了备用模型：主模型连不上（探测失败或刚失败过）就直接用备用；否则先问主模型，给备用留出一点时间
+		let cfg = backup && !(await reachable(primary)) ? backup : primary;
+		let outcome = cfg.ok ? await handle(cfg === primary && backup ? withReserve(primary) : cfg) : { ok: false, kind: "text", text: lines("还没配置好", `原因：${cfg.error}`, `处理：${FIX_HINT}`), error: cfg.error };
+		if (!outcome.ok && outcome.unreachable && backup && cfg === primary && secondsLeft(started, backup.timeout) >= MIN_SECONDS) {
+			if (outcome.unreachable === "down") markDown(primary);
+			log.warn(`${primary.label} 没能回答（${outcome.error}），改用备用模型 ${backup.label} · ${backup.model}`);
+			cfg = backup;
+			outcome = await handle(backup);
+		}
+		if (cfg === backup) log.info(`这次用的是备用模型 ${backup.label} · ${backup.model}`);
 		const ms = Date.now() - started;
 		recordRequest({ ok: outcome.ok, kind: outcome.kind, feature, provider: cfg.provider, label: cfg.label, model: cfg.model, ms, chars: outcome.text.length, error: outcome.error });
 		log.info(`${outcome.kind === "image" ? "绘图" : ACTION[feature]} ${cfg.label ?? "-"} ${cfg.model ?? "-"} ${outcome.ok ? "成功" : `失败：${outcome.error}`} · ${ms} 毫秒 · ${outcome.text.length} 字`);

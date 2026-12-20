@@ -265,7 +265,7 @@ async function models({ values, target }) {
 	} else {
 		source = resolveConfig(featureArgs(args, target));
 		// 写作工具、视觉智能单独选了中转或自定义服务商、还没填模型名时，先补个占位，好列出模型来选
-		const prefix = FEATURE_MODEL_PREFIX[target];
+		const prefix = target === "fallback" ? "Fallback" : FEATURE_MODEL_PREFIX[target];
 		if (!source.ok && prefix && !args[`${prefix}Model`]) source = resolveConfig(featureArgs({ ...args, [`${prefix}Model`]: "-" }, target));
 		if (!source.ok) return { ok: false, error: plain(source.error) };
 	}
