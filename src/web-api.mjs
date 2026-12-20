@@ -99,7 +99,7 @@ function describeFeatureModels(args) {
 /** 本月花费给前端看的样子（不含 token 数） */
 const describeCost = args => {
 	const summary = usageSummary(args.Currency || "CNY");
-	return { month: summary.month, currency: summary.currency, text: summary.text, calls: summary.calls, missing: summary.missing, priced: summary.priced, stale: pricingStale(summary.currency) };
+	return { month: summary.month, currency: summary.currency, text: summary.text, calls: summary.calls, missing: summary.missing, stale: pricingStale(summary.currency) };
 };
 
 /**

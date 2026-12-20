@@ -5,7 +5,7 @@ import { KEEP_CHATS, clearChats, describeChats, readChats, recordChat } from "..
 import { featureArgs, fillPlaceholders, resolveConfig } from "../src/config.mjs";
 import { ENTRY_PATH, OAUTH_HOST } from "../src/constants.mjs";
 import { run } from "../src/main.mjs";
-import { extractUsage, formatMoney, imageUsageFromBody, modelCandidates, priceOf, pricingStale, recordUsage, usageFromBody, usageSummary } from "../src/usage.mjs";
+import { RATE_URL, extractUsage, formatMoney, imageUsageFromBody, modelCandidates, priceOf, pricingStale, recordUsage, refreshPricing, usageFromBody, usageSummary } from "../src/usage.mjs";
 import { route } from "../src/web.mjs";
 import { argString, composeBody, joinDeltas, parseFrames, reply, siriBody, startUpstream } from "./helpers.mjs";
 import { openPanel } from "./panel-harness.mjs";
@@ -63,7 +63,6 @@ test("本月花费：按 token 数和价格算成美元，再按汇率换成选�
 	const now = new Date(2026, 11, 19);
 	assert.equal(usageSummary("GBP", now).text, "£0.00");
 	assert.equal(pricingStale("GBP", now), false, "本月没用过，不必下载价格");
-	surge.store.set("SiriLLMPrices", JSON.stringify({ t: Date.now(), prices: { google: { "gemini-helium": [1.5, 7.5] } } }));
 	surge.store.set("SiriLLMRates", JSON.stringify({ t: Date.now(), rates: { GBP: 0.8, CNY: 7 } }));
 	recordUsage({ provider: "gemini", model: "gemini-4-helium", usage: { input: 1_000_000, output: 200_000, imageTokens: 0 } }, now);
 	recordUsage({ provider: "gemini", model: "gemini-nano-banana-3", usage: { input: 0, output: 100_000, imageTokens: 100_000 } }, now);
@@ -80,6 +79,29 @@ test("本月花费：按 token 数和价格算成美元，再按汇率换成选�
 	assert.equal(pricingStale("EUR", now), true);
 	assert.equal(usageSummary("GBP", new Date(2027, 0, 2)).calls, 0, "新的一个月从 0 开始");
 	assert.ok(!JSON.stringify(gbp).match(/token/i), "给前端的结果里不提 token");
+});
+
+test("价格是内置的，不再下载 models.dev；只更新汇率，返回太大就不解析；旧版本的价格缓存会被删掉", async t => {
+	assert.deepEqual(priceOf("gemini", "gemini-4-helium"), { input: 1.5, output: 7.5 }, "内置价格表里有 Gemini");
+	assert.deepEqual(priceOf("claude", "claude-haiku-5-5"), { input: 0.1, output: 0.5 });
+	assert.equal(priceOf("gemini", "gemini-nano-banana-3").image, 30);
+	let body = JSON.stringify({ rates: { GBP: 0.79, CNY: 7.1, USD: 1 } });
+	const up = await startUpstream((req, res) => reply(res, body));
+	t.after(() => {
+		surge.route = url => url;
+		return up.close();
+	});
+	surge.reset();
+	const origin = new URL(RATE_URL).origin;
+	surge.route = url => url.replace(origin, up.url);
+	surge.store.set("SiriLLMPrices", JSON.stringify({ t: 1, prices: { big: {} } }));
+	await refreshPricing({ currency: "GBP" });
+	assert.equal(up.requests.length, 1, "只请求了汇率");
+	assert.equal(JSON.parse(surge.store.get("SiriLLMRates")).rates.GBP, 0.79);
+	assert.ok(!surge.store.get("SiriLLMPrices"), "旧的价格缓存删掉了");
+	body = JSON.stringify({ rates: { GBP: 0.8 }, junk: "x".repeat(300_000) });
+	await refreshPricing({ currency: "GBP", force: true });
+	assert.equal(JSON.parse(surge.store.get("SiriLLMRates")).rates.GBP, 0.79, "太大的返回不解析，沿用旧汇率");
 });
 
 // ---------- 对话记录 ----------

@@ -1,13 +1,14 @@
 import { USER_AGENT } from "./constants.mjs";
 import { Storage, fetch } from "./deps.mjs";
 import { log } from "./log.mjs";
+import PRICES from "./prices.json" with { type: "json" };
 
 /**
  * 本月用量和花费估算。
  *
  * - 每次调用模型、画图后，把服务商返回的 token 数按「服务商 + 模型」累加到本地（SiriLLMUsage），每月自动从零开始。
- * - 价格取自 models.dev 的公开数据（https://models.dev/api.json，美元 / 每百万 token），一周更新一次；
- *   models.dev 没收录的几个常用模型（主要是画图模型）用下面的内置价格。
+ * - 价格是内置的（src/prices.json，由 scripts/prices.mjs 从 models.dev 仓库生成，美元 / 每百万 token），随模块更新。
+ *   不在手机上下载 models.dev 的完整数据：好几 MB，代理工具的网络扩展会因为内存超限被系统关掉。
  * - 汇率取自 open.er-api.com（以美元为基准），一天更新一次。
  * - 只显示换算后的金额，不显示 token 数。赠金、免费额度、联网搜索按次的费用、缓存折扣和高峰时段加价都不计算，所以只是估算。
  */
@@ -20,12 +21,13 @@ const SYMBOLS = { CNY: "¥", USD: "$", GBP: "£", EUR: "€", HKD: "HK$", TWD: "
 const WHOLE = new Set(["JPY", "KRW", "TWD"]);
 
 const USAGE_KEY = "SiriLLMUsage";
-const PRICE_KEY = "SiriLLMPrices";
+/** 旧版本下载的价格表缓存，现在不用了，读到就删掉 */
+const OLD_PRICE_KEY = "SiriLLMPrices";
 const RATE_KEY = "SiriLLMRates";
-export const PRICE_URL = "https://models.dev/api.json";
 export const RATE_URL = "https://open.er-api.com/v6/latest/USD";
-/** 价格一周更新一次，汇率一天更新一次 */
-const PRICE_TTL = 7 * 24 * 3600 * 1000;
+/** 汇率的返回只有几 KB；比这大就不是预期的内容，不解析（免得占满内存） */
+const MAX_RATE_BYTES = 200_000;
+/** 汇率一天更新一次 */
 const RATE_TTL = 24 * 3600 * 1000;
 /** 更新失败后，隔多久才再试（免得每次打开面板都卡在连不上的地址上） */
 const RETRY_MS = 3600 * 1000;
@@ -178,39 +180,21 @@ export function modelCandidates(model) {
 }
 
 /**
- * 把 models.dev 的 api.json 精简成 { 服务商编号: { 模型名: [输入价, 输出价] } }，只留有价格的模型。
- * @param {object} json api.json 的内容
- * @returns {Record<string, Record<string, [number, number]>>} 精简后的价格表
- */
-export function compactPrices(json) {
-	const out = {};
-	for (const [providerId, provider] of Object.entries(json ?? {})) {
-		const models = provider?.models;
-		if (!models || typeof models !== "object") continue;
-		for (const [modelId, model] of Object.entries(models)) {
-			const cost = model?.cost;
-			if (!cost || typeof cost.input !== "number" || typeof cost.output !== "number") continue;
-			(out[providerId] ??= {})[modelId.toLowerCase()] = [cost.input, cost.output];
-		}
-	}
-	return out;
-}
-
-/**
- * 查一个模型的价格（美元 / 每百万 token）：先查内置价格，再查 models.dev（先查这家服务商自己的，再查所有服务商）。
+ * 查一个模型的价格（美元 / 每百万 token）：先查上面的特例，再查内置价格表（先查这家服务商自己的，再查所有服务商）。
  * @param {string} provider 服务商（内置名称或 custom:编号）
  * @param {string} model 模型名
- * @param {Record<string, Record<string, [number, number]>>} [table] 精简后的 models.dev 价格表
+ * @param {Record<string, Record<string, number[]>>} [table] 价格表：{ 服务商: { 模型: [输入, 输出, 图片输出?] } }
  * @returns {{input:number,output:number,image?:number,perImage?:number}|null} 价格；查不到时为 null
  */
-export function priceOf(provider, model, table = {}) {
+export function priceOf(provider, model, table = PRICES) {
 	const names = modelCandidates(model);
 	for (const name of names) if (Object.hasOwn(BUILTIN_PRICES, name)) return BUILTIN_PRICES[name];
+	const pick = ([input, output, image]) => ({ input, output, ...(image !== undefined && { image }) });
 	const own = table[MODELS_DEV_ID[provider]];
-	for (const name of names) if (own?.[name]) return { input: own[name][0], output: own[name][1] };
+	for (const name of names) if (own?.[name]) return pick(own[name]);
 	// 中转和自定义服务商：先找各家官方，再找其他收录了这个模型的服务商
 	const order = [...Object.values(MODELS_DEV_ID), ...Object.keys(table)];
-	for (const name of names) for (const id of order) if (table[id]?.[name]) return { input: table[id][name][0], output: table[id][name][1] };
+	for (const name of names) for (const id of order) if (table[id]?.[name]) return pick(table[id][name]);
 	return null;
 }
 
@@ -239,13 +223,12 @@ const readCache = key => {
 export function usageSummary(currency = "CNY", now = new Date()) {
 	const code = CURRENCIES.includes(currency) ? currency : "CNY";
 	const usage = readUsage(now);
-	const table = readCache(PRICE_KEY).prices ?? {};
 	const missing = [];
 	let usd = 0;
 	let calls = 0;
 	for (const item of Object.values(usage.items)) {
 		calls += num(item.c);
-		const price = priceOf(item.p, item.m, table);
+		const price = priceOf(item.p, item.m);
 		if (!price) {
 			if (num(item.i) + num(item.o) + num(item.n) > 0) missing.push(item.m);
 			continue;
@@ -256,84 +239,56 @@ export function usageSummary(currency = "CNY", now = new Date()) {
 	const rate = code === "USD" ? 1 : num(readCache(RATE_KEY).rates?.[code]);
 	// 本月还没用过：0 换成哪种货币都是 0，不用等汇率
 	const amount = rate ? usd * rate : usd === 0 && missing.length === 0 ? 0 : null;
-	return { month: usage.month, currency: code, calls, usd, amount, text: amount === null ? "" : formatMoney(amount, code), missing: [...new Set(missing)], priced: Boolean(readCache(PRICE_KEY).t) };
+	return { month: usage.month, currency: code, calls, usd, amount, text: amount === null ? "" : formatMoney(amount, code), missing: [...new Set(missing)] };
 }
 
 /**
- * 需要时更新价格表和汇率（各有缓存，过期才请求）。失败只记日志，沿用旧数据。
- * @param {{currency?:string,timeout?:number,policy?:string,force?:boolean}} [options] 货币、请求超时（秒）、策略组、是否忽略缓存
- * @returns {Promise<void>}
- */
-/**
- * 价格表、汇率哪个需要更新：过期了、而且最近一小时没失败过。
+ * 汇率要不要更新：过期了（或者没有这种货币）、而且最近一小时没失败过。
  * @param {string} currency 货币代码
  * @param {boolean} force 忽略缓存
- * @returns {{prices:boolean,rates:boolean}} 两项各要不要请求
+ * @returns {boolean} 要不要请求
  */
-function pricingNeeds(currency, force) {
+function ratesNeeded(currency, force) {
+	if (currency === "USD") return false;
 	const now = Date.now();
-	const stale = (cache, ttl) => force || !cache.t || now - cache.t > ttl;
-	const recentlyFailed = cache => !force && cache.failed && now - cache.failed < RETRY_MS;
-	const prices = readCache(PRICE_KEY);
 	const rates = readCache(RATE_KEY);
-	return {
-		prices: stale(prices, PRICE_TTL) && !recentlyFailed(prices),
-		rates: currency !== "USD" && (stale(rates, RATE_TTL) || !rates.rates?.[currency]) && !recentlyFailed(rates),
-	};
+	if (!force && rates.failed && now - rates.failed < RETRY_MS) return false;
+	return force || !rates.t || now - rates.t > RATE_TTL || !rates.rates?.[currency];
 }
 
 /**
- * 面板要不要去更新价格：本月用过、而且价格表或汇率该更新了。本月没用过就不必联网。
+ * 面板要不要去更新汇率：本月用过、而且汇率该更新了。本月没用过就不必联网。
  * @param {string} [currency] 货币代码
  * @param {Date} [now] 当前时间（测试用）
  * @returns {boolean} 要不要更新
  */
 export function pricingStale(currency = "CNY", now = new Date()) {
 	if (Object.keys(readUsage(now).items).length === 0) return false;
-	const needs = pricingNeeds(CURRENCIES.includes(currency) ? currency : "CNY", false);
-	return needs.prices || needs.rates;
+	return ratesNeeded(CURRENCIES.includes(currency) ? currency : "CNY", false);
 }
 
+/**
+ * 需要时更新汇率（一天一次）。失败只记日志，沿用旧数据。价格是内置的，不用下载。
+ * @param {{currency?:string,timeout?:number,policy?:string,force?:boolean}} [options] 货币、请求超时（秒）、策略组、是否忽略缓存
+ * @returns {Promise<void>}
+ */
 export async function refreshPricing({ currency = "CNY", timeout = 8, policy, force = false } = {}) {
+	// 旧版本存的完整价格表很占本地存储，删掉
+	if (Storage.getItem(OLD_PRICE_KEY, null)) Storage.removeItem(OLD_PRICE_KEY);
+	if (!ratesNeeded(currency, force)) return;
 	const now = Date.now();
-	const needs = pricingNeeds(currency, force);
-	const get = async url => {
-		const response = await fetch({ url, method: "GET", headers: { Accept: "application/json", "User-Agent": USER_AGENT }, timeout, ...(policy && { policy }) });
-		if (response.status < 200 || response.status >= 300) throw new Error(`HTTP ${response.status}`);
-		return JSON.parse(response.body);
-	};
-	const jobs = [];
-	const prices = readCache(PRICE_KEY);
-	if (needs.prices) {
-		jobs.push(
-			get(PRICE_URL).then(
-				json => {
-					const table = compactPrices(json);
-					if (Object.keys(table).length === 0) throw new Error("价格表是空的");
-					Storage.setItem(PRICE_KEY, { t: now, prices: table });
-				},
-				error => {
-					log.warn(`更新价格表失败：${error?.message ?? error}`);
-					Storage.setItem(PRICE_KEY, { ...prices, failed: now });
-				},
-			),
-		);
-	}
 	const rates = readCache(RATE_KEY);
-	if (needs.rates) {
-		jobs.push(
-			get(RATE_URL).then(
-				json => {
-					const picked = Object.fromEntries(CURRENCIES.filter(code => num(json?.rates?.[code])).map(code => [code, Number(json.rates[code])]));
-					if (!picked[currency]) throw new Error(`汇率里没有 ${currency}`);
-					Storage.setItem(RATE_KEY, { t: now, rates: picked });
-				},
-				error => {
-					log.warn(`更新汇率失败：${error?.message ?? error}`);
-					Storage.setItem(RATE_KEY, { ...rates, failed: now });
-				},
-			),
-		);
+	try {
+		const response = await fetch({ url: RATE_URL, method: "GET", headers: { Accept: "application/json", "User-Agent": USER_AGENT }, timeout, ...(policy && { policy }) });
+		if (response.status < 200 || response.status >= 300) throw new Error(`HTTP ${response.status}`);
+		const body = String(response.body ?? "");
+		if (body.length > MAX_RATE_BYTES) throw new Error("返回的内容太大，不像汇率数据");
+		const json = JSON.parse(body);
+		const picked = Object.fromEntries(CURRENCIES.filter(code => num(json?.rates?.[code])).map(code => [code, Number(json.rates[code])]));
+		if (!picked[currency]) throw new Error(`汇率里没有 ${currency}`);
+		Storage.setItem(RATE_KEY, { t: now, rates: picked });
+	} catch (error) {
+		log.warn(`更新汇率失败：${error?.message ?? error}`);
+		Storage.setItem(RATE_KEY, { ...rates, failed: now });
 	}
-	await Promise.all(jobs);
 }

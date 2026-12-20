@@ -418,7 +418,6 @@ export function client(boot) {
 	const costNote = () => {
 		const cost = view.cost;
 		if (!cost.calls) return "本月还没有调用";
-		if (!cost.priced) return "价格表还没下载好";
 		if (!cost.text) return "汇率还没下载好";
 		return cost.missing.length ? cost.missing.length + " 个模型查不到价格，未计入" : "估算，赠金和联网费用不计";
 	};
